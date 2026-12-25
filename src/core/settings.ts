@@ -11,12 +11,18 @@ export interface Settings {
   fov: number;
   /** Gamepad stick, share of its travel. */
   deadzone: number;
+  /** Master volume, 0..1. */
+  volume: number;
+  muted: boolean;
 }
 
 export const STEERING_RANGE = { min: 0.5, max: 1.5, step: 0.05 } as const;
 export const FOV_RANGE = { min: 55, max: 80, step: 1 } as const;
 export const DEADZONE_RANGE = { min: 0, max: 0.4, step: 0.02 } as const;
-export const DEFAULT_SETTINGS: Readonly<Settings> = { quality: null, ownNametag: true, showFps: true, steering: 1, fov: 55, deadzone: 0.12 };
+export const VOLUME_RANGE = { min: 0, max: 1, step: 0.05 } as const;
+export const DEFAULT_SETTINGS: Readonly<Settings> = {
+  quality: null, ownNametag: true, showFps: true, steering: 1, fov: 55, deadzone: 0.12, volume: 0.8, muted: false,
+};
 
 const SETTINGS_KEY = 'apex-rush.settings';
 const PROFILE_KEY = 'apex-rush.profile';
@@ -61,6 +67,8 @@ export const loadSettings = (store: Store | null): Settings => {
     steering: within(v.steering, STEERING_RANGE, d.steering),
     fov: within(v.fov, FOV_RANGE, d.fov),
     deadzone: within(v.deadzone, DEADZONE_RANGE, d.deadzone),
+    volume: within(v.volume, VOLUME_RANGE, d.volume),
+    muted: flag(v.muted, d.muted),
   };
 };
 export const saveSettings = (store: Store | null, s: Settings): void => write(store, SETTINGS_KEY, s);

@@ -2,6 +2,7 @@ import { Euler } from 'three';
 import { CAR, TRACK } from '@/core/config';
 import { approach, clamp, damp } from '@/core/math';
 import type { TrackPath } from '@/world/TrackPath';
+import { driftIntensity, HANDLING } from './handling';
 import { VehicleState, type ITraffic, type IVehicleController, type VehicleInput } from './types';
 
 const GRIP = 15; // lateral m/s^2 before the tyres let go
@@ -88,10 +89,14 @@ export class MockVehicleController implements IVehicleController {
     const fz = Math.cos(s.yaw);
     s.linearVelocity.set(fx * v - fz * this.lateral, 0, fz * v + fx * this.lateral); // right = (-fz, fx)
     s.position.addScaledVector(s.linearVelocity, dt);
+    s.impactImpulse = approach(s.impactImpulse, 0, Math.max(s.impactImpulse, 600) * 6 * dt);
+    s.scraping = false;
     v = this.collideWithRail(v);
 
     s.speed = v;
     s.slip = Math.abs(v) > 2 ? Math.atan2(this.lateral, Math.abs(v)) : 0;
+    s.driftIntensity = driftIntensity(s.slip, v);
+    s.isDrifting = s.driftIntensity > 0.1;
     s.throttle = input.throttle;
     s.brake = reversing ? 0 : input.brake;
     s.handbrake = input.handbrake;
@@ -108,10 +113,17 @@ export class MockVehicleController implements IVehicleController {
     if (over <= 0) return v;
 
     const side = Math.sign(hit.lateral);
+    s.scraping = Math.abs(v) > 2;
     s.position.x -= hit.rx * side * over;
     s.position.z -= hit.rz * side * over;
     const vn = (s.linearVelocity.x * hit.rx + s.linearVelocity.z * hit.rz) * side;
     if (vn <= 0) return v;
+    const impulse = vn * HANDLING.mass;
+    if (vn > 1.5 && impulse > s.impactImpulse * 1.2) {
+      s.impactCount++;
+      s.impactImpulse = impulse;
+      s.impactPoint.set(s.position.x + hit.rx * side, 0.5, s.position.z + hit.rz * side);
+    }
 
     // Cancel the velocity into the rail, bounce a little, scrub speed, nudge the nose along the rail.
     s.linearVelocity.x -= hit.rx * side * vn * 1.25;
@@ -161,6 +173,7 @@ export class MockVehicleController implements IVehicleController {
       const locked = i >= 2 && s.handbrake;
       if (!locked) w.spin += (s.speed / radius) * dt;
       w.steer = i < 2 ? wheelAngle : 0;
+      w.slip = i < 2 ? s.driftIntensity * 0.3 : locked && Math.abs(s.speed) > 3 ? 1 : s.driftIntensity;
       // Undo the chassis lean at the hub so the tyres stay on the road.
       w.offsetY = hub.z * Math.sin(this.pitch) - hub.x * Math.sin(this.roll);
     }

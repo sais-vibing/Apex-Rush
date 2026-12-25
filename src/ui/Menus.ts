@@ -1,5 +1,5 @@
 import './menus.css';
-import { DEADZONE_RANGE, FOV_RANGE, STEERING_RANGE, type Settings } from '@/core/settings';
+import { DEADZONE_RANGE, FOV_RANGE, STEERING_RANGE, VOLUME_RANGE, type Settings } from '@/core/settings';
 import type { QualityName } from '@/core/config';
 import { copyText } from '@/net/invite';
 import {
@@ -64,6 +64,7 @@ export class Menus {
   private readonly pause: ReturnType<Menus['buildPause']>;
   private readonly results: ReturnType<Menus['buildResults']>;
   private readonly inviteCard: ReturnType<Menus['buildInviteBlock']>;
+  private muteSwitch!: HTMLInputElement;
 
   constructor(root: HTMLElement, private readonly act: MenuActions, private profile: Profile, private settings: Settings, quality: QualityName, invitedTo: string) {
     this.menu = this.buildMenu();
@@ -119,6 +120,12 @@ export class Menus {
   setInvite(invite: Invite): void {
     this.lobby.invite.set(invite);
     this.inviteCard.set(invite);
+  }
+
+  /** Muted with the key or the HUD button. The panel keeps its own copy, or the next slider would undo it. */
+  setMuted(on: boolean): void {
+    this.settings = { ...this.settings, muted: on };
+    this.muteSwitch.checked = on;
   }
 
   /** While the physics engine loads, nothing can be started. */
@@ -370,12 +377,13 @@ export class Menus {
       input.checked = q === quality;
       return h('label', {}, input, h('span', {}, q[0]!.toUpperCase() + q.slice(1)));
     }));
-    const toggle = (label: string, key: 'ownNametag' | 'showFps'): HTMLElement => {
+    const toggle = (label: string, key: 'ownNametag' | 'showFps' | 'muted'): HTMLElement => {
       const input = h('input', { type: 'checkbox', role: 'switch', onChange: () => change({ [key]: input.checked }) });
       input.checked = this.settings[key];
+      if (key === 'muted') this.muteSwitch = input;
       return h('label', { class: 'toggle' }, h('span', {}, label), input);
     };
-    const slider = (label: string, key: 'steering' | 'fov' | 'deadzone', range: { min: number; max: number; step: number }, format: (v: number) => string): HTMLElement => {
+    const slider = (label: string, key: 'steering' | 'fov' | 'deadzone' | 'volume', range: { min: number; max: number; step: number }, format: (v: number) => string): HTMLElement => {
       const value = h('span', { class: 'value' }, format(this.settings[key]));
       const input = h('input', { type: 'range', ...range, onInput: () => {
         value.textContent = format(input.valueAsNumber);
@@ -387,6 +395,8 @@ export class Menus {
     return dialog('Settings', 'settings',
       h('div', { class: 'field' }, h('div', { class: 'label' }, 'Graphics quality'), choices,
         h('p', { class: 'note' }, 'High has the longest shadows and the sharpest mirrors and puddles. Low turns mirrors and puddles off and draws less smoke. The number of trees and spectators and the road detail change next time you load the game.')),
+      slider('Master volume', 'volume', VOLUME_RANGE, (v) => `${Math.round(v * 100)}%`),
+      toggle('Mute sound', 'muted'),
       toggle('Show my name tag in chase view', 'ownNametag'),
       toggle('Show FPS', 'showFps'),
       slider('Steering sensitivity', 'steering', STEERING_RANGE, (v) => `${v.toFixed(2)}x`),

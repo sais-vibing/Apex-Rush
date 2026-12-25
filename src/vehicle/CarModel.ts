@@ -41,7 +41,7 @@ const ghostOf = (material: Material, cache: Map<Material, Material>): Material =
   return ghost;
 };
 
-/** Original, unbranded mid-engine supercar built entirely from code. A GLB replaces it later behind the same API. */
+/** Original, unbranded mid-engine supercar built entirely from code, or a Blender model in the same parts (see `glbCar.ts`). */
 export class CarModel {
   /** Follows the chassis: position, heading, pitch and roll. */
   readonly root = new Group();
@@ -87,7 +87,8 @@ export class CarModel {
       this.flames.push(flame);
     }
     this.plate = new Mesh(common.plate, new MeshStandardMaterial({ roughness: 0.55 }));
-    this.plate.position.set(0, 0.739, TAIL_Z - 0.03);
+    if (parts.plate) this.plate.position.copy(parts.plate);
+    else this.plate.position.set(0, 0.739, TAIL_Z - 0.03);
     this.plate.receiveShadow = true;
     this.exteriorOnly.add(this.plate);
 
@@ -164,9 +165,14 @@ export class CarModel {
   }
 
   private attach(parent: Group, parts: readonly CarPart[], castShadow: boolean): void {
-    for (const { geometry, material, detail } of parts) {
+    for (const { geometry, material, detail, shadow } of parts) {
       const m: Mesh<BufferGeometry, Material> = new Mesh(geometry, material === 'paint' ? this.paint : material === 'tailLight' ? this.tailLight : material);
-      m.castShadow = castShadow;
+      m.castShadow = castShadow && shadow !== 'none';
+      if (shadow === 'only') {
+        m.layers.set(LAYER.shadow);
+        parent.add(m);
+        continue;
+      }
       if (detail) m.layers.set(LAYER.view);
       m.receiveShadow = true;
       this.body.push({ mesh: m, solid: m.material });

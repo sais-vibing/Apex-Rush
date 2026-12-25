@@ -94,9 +94,18 @@ export const QUALITY: Record<QualityName, Quality> = {
   },
 };
 
-/** `?q=` in the address wins, then the saved choice, then a guess: "low" for touch devices, "high" otherwise. */
-export const pickQuality = (search: string, saved: QualityName | null, coarsePointer: boolean): Quality => {
+/**
+ * `?q=` in the address wins, then the saved choice, then a guess for the first visit: "high" on computers, "low" on
+ * phones and tablets, "medium" only on the few with a graphics chip known to be fast. `gpu` is asked only when needed.
+ */
+export const pickQuality = (search: string, saved: QualityName | null, coarsePointer: boolean, gpu: () => string = () => ''): Quality => {
   const q = new URLSearchParams(search).get('q');
   if (q === 'low' || q === 'medium' || q === 'high') return QUALITY[q];
-  return QUALITY[saved ?? (coarsePointer ? 'low' : 'high')];
+  return QUALITY[saved ?? (!coarsePointer ? 'high' : isFastPhoneGpu(gpu()) ? 'medium' : 'low')];
 };
+
+/**
+ * Flagship Android chips from 2022 on. Memory and core counts say little (mid-range phones have 8 GB and 8 cores too),
+ * and iPhones only ever say "Apple GPU", so they start on low.
+ */
+export const isFastPhoneGpu = (name: string): boolean => /Adreno \(TM\) (7[4-9]\d|8[3-9]\d)|Immortalis|Xclipse 9[4-9]\d/i.test(name);

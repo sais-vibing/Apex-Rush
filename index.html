@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#0b0e11" />
+    <!-- Opened from the home screen, the game fills the whole phone. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Apex Rush" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="format-detection" content="telephone=no" />
     <title>Apex Rush</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
@@ -13,6 +19,7 @@
     <div id="hud"></div>
     <div id="touch"></div>
     <div id="ui"></div>
+    <div id="toasts" role="status"></div>
     <div id="boot" role="status">Building the track</div>
     <script type="module" src="/src/main.ts"></script>
   </body>

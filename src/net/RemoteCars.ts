@@ -4,7 +4,7 @@ import { CarEffects } from '@/fx/CarEffects';
 import { clamp, damp } from '@/core/math';
 import type { Runner } from '@/race/ranking';
 import { CarModel } from '@/vehicle/CarModel';
-import { driftIntensity, gearAt } from '@/vehicle/handling';
+import { driftIntensity, gearAt, rpmAt } from '@/vehicle/handling';
 import { VehicleState, type ITraffic } from '@/vehicle/types';
 import type { GridSlot } from '@/world/grid';
 import { surfaceHeight } from '@/world/surface';
@@ -83,6 +83,7 @@ export class RemoteCar implements Runner {
     s.driftIntensity = driftIntensity(s.slip, s.speed);
     s.isDrifting = s.driftIntensity > 0.1;
     s.gear = gearAt(p.speed, s.gear);
+    s.rpm = rpmAt(p.speed, s.gear);
 
     const hit = this.path.nearest(p.position.x, p.position.z, this.pathIndex);
     this.pathIndex = hit.index;

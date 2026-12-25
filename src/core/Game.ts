@@ -1,4 +1,6 @@
-import { Matrix4, Scene, type Object3D, type Texture } from 'three';
+import { Matrix4, Scene, Vector3, type Object3D, type Texture } from 'three';
+import { AudioEngine, type Hearing } from '@/audio/AudioEngine';
+import { RaceCues } from '@/audio/RaceCues';
 import { CameraDirector } from '@/camera/CameraDirector';
 import { CarEffects } from '@/fx/CarEffects';
 import { Particles } from '@/fx/Particles';
@@ -21,6 +23,7 @@ import { createShadowVariants } from '@/render/shadowVariants';
 import { Hud, type RaceInfo } from '@/ui/Hud';
 import { Menus } from '@/ui/Menus';
 import { Nametags } from '@/ui/Nametags';
+import { Toasts } from '@/ui/Toasts';
 import { CarModel } from '@/vehicle/CarModel';
 import { Cockpit } from '@/vehicle/Cockpit';
 import { JoltVehicleController } from '@/vehicle/JoltVehicleController';
@@ -51,6 +54,7 @@ export interface GameElements {
   tags: HTMLElement;
   touch: HTMLElement;
   ui: HTMLElement;
+  toasts: HTMLElement;
 }
 
 export interface GameOptions {
@@ -73,6 +77,7 @@ export class Game {
   readonly director: CameraDirector;
   readonly pipeline: RenderPipeline;
   readonly hud: Hud;
+  readonly audio = new AudioEngine();
   /** Interpolated state for the current frame. Views read this, never the live physics state. */
   readonly view = new VehicleState();
   paused = false;
@@ -93,11 +98,15 @@ export class Game {
   private readonly input: InputManager;
   private readonly menus: Menus;
   private readonly nametags: Nametags;
+  private readonly toasts: Toasts;
+  private readonly cues = new RaceCues();
   private readonly loop: Loop;
   private readonly observer: ResizeObserver;
   /** World to the reflection picture. The reflection writes it, the puddles' shader reads it. */
   private readonly mirrorMatrix = new Matrix4();
   private readonly idle = neutralInput();
+  /** What the sound needs to know, rewritten every frame. */
+  private readonly hearing: { -readonly [K in keyof Hearing]: Hearing[K] };
   private readonly packet: CarPacket = { t: 0, x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, steer: 0, braking: false, nitro: false, ghost: false, lap: 1, progress: 0 };
   private readonly me: { id: number; progress: number; finishTime: number } = { id: 0, progress: 0, finishTime: Infinity };
   private readonly runners: Runner[] = [];
@@ -118,9 +127,11 @@ export class Game {
     this.profile = profile;
     this.car = new CarModel(profile.paint, profile.name);
     this.nametags = new Nametags(el.tags);
+    this.toasts = new Toasts(el.toasts);
     this.hud = new Hud(el.hud, this.path, {
       pause: () => this.togglePause(),
       camera: () => this.onAction('toggleCamera'),
+      mute: () => this.onAction('mute'),
       invite: () => this.menus.toggleInvite(),
     });
     this.director = new CameraDirector((mode) => {
@@ -129,6 +140,7 @@ export class Game {
       this.rearView.setOn(mode === 'cockpit');
       this.hud.setMode(mode);
     });
+    this.hearing = { car: this.view, rivals: this.remotes.cars, ear: this.director.camera.position, right: new Vector3(), cockpit: false, world: 0, menu: true };
     this.rearView = new RearView(quality.mirror, (texture) => this.cockpit.setMirror(texture));
     this.pipeline = new RenderPipeline(el.canvas, this.scene, this.director.camera, quality);
 
@@ -149,11 +161,12 @@ export class Game {
     this.pipeline.extraViews.push(this.reflection, this.rearView);
 
     this.input = new InputManager(this.onAction);
-    new TouchControls(el.touch, this.input.touch);
+    const touch = new TouchControls(el.touch, this.input.touch);
+    this.input.onRelease = () => touch.release();
     this.session = new Session(this.path, this.remotes, {
       changed: () => this.refresh(),
       placed: (slot) => this.place(slot),
-      notice: (text) => this.hud.notice(text),
+      notice: (text) => this.toasts.show(text),
       failed: (reason, code) => {
         if (code === null) setRoomParam(null); // or a reload would offer the dead room again
         this.menus.fail(reason, code);
@@ -201,6 +214,7 @@ export class Game {
     this.loop.stop();
     this.observer.disconnect();
     this.input.dispose();
+    this.audio.dispose();
     this.session.leave();
     this.vehicle.dispose();
     this.pipeline.renderer.dispose();
@@ -226,7 +240,9 @@ export class Game {
       this.place(gridSlot(this.path, 0));
     } catch (error) {
       console.error(error);
+      // Too little memory on a phone, or no download. The stand-in is enough to race with friends.
       this.menus.say("The physics engine didn't load, so cars will drive through each other. Reload to try again.");
+      this.toasts.show('Simple physics on this device. You can still race.', 6000);
     }
     this.menus.setLoading(false);
   }
@@ -352,6 +368,8 @@ export class Game {
     this.input.steerRate = this.settings.steering;
     this.input.stickDeadzone = this.settings.deadzone;
     this.hud.setShowFps(this.settings.showFps);
+    this.hud.setMuted(this.settings.muted);
+    this.audio.setVolume(this.settings.volume, this.settings.muted);
   }
 
   // --- Car --------------------------------------------------------------------------------------
@@ -360,6 +378,7 @@ export class Game {
     this.vehicle.reset(slot.x, slot.z, slot.yaw, this.session.phase === 'countdown' ? this.ghostTime : 0);
     this.laps.reset(slot.s);
     this.particles.clear(); // a new start or back in the menu
+    this.cues.reset();
     this.snapView();
   }
 
@@ -388,14 +407,24 @@ export class Game {
     this.view.copy(this.vehicle.state);
     this.pathIndex = -1;
     this.effects.reset();
+    this.audio.reset();
     this.director.set(this.director.mode, this.view);
   }
 
   private readonly onAction = (action: InputAction): void => {
-    if (action === 'pause') this.togglePause();
-    else if (action === 'toggleCamera') this.director.toggle(this.view);
-    else this.resetCar();
+    switch (action) {
+      case 'pause': return this.togglePause();
+      case 'toggleCamera': return this.director.toggle(this.view);
+      case 'reset': return this.resetCar();
+      case 'mute': return this.toggleMute();
+    }
   };
+
+  private toggleMute(): void {
+    const muted = !this.settings.muted;
+    this.menus.setMuted(muted);
+    this.applySettings({ ...this.settings, muted });
+  }
 
   // --- Frame ------------------------------------------------------------------------------------
 
@@ -455,6 +484,7 @@ export class Game {
     this.director.update(s, this.time, dt);
     if (!this.frozen) this.updateEffects(s, dt);
     if (!this.frozen) this.updateRace(s, now, dt);
+    this.updateSound(dt);
     this.hud.update(s, this.laps, this.race, dt);
     this.pipeline.render(dt);
   };
@@ -464,9 +494,20 @@ export class Game {
     const { particles, path } = this;
     const eye = this.director.camera.position;
     clock[0]! += dt;
-    this.effects.update(s, path, eye, dt, particles);
+    this.effects.update(s, path, eye, dt, particles, this.audio);
     for (const car of this.remotes.cars.values()) car.effects.update(car.state, path, eye, dt, particles);
     particles.flush();
+  }
+
+  /** Runs in every phase, because the sound has to fade out when the world stops. */
+  private updateSound(dt: number): void {
+    const { hearing: h, director } = this;
+    const { phase } = this.session;
+    h.right.setFromMatrixColumn(director.camera.matrixWorld, 0);
+    h.cockpit = director.mode === 'cockpit';
+    h.world = this.frozen ? 0 : phase === 'finished' ? 0.4 : 1;
+    h.menu = phase === 'menu';
+    this.audio.update(h, dt);
   }
 
   /** Positions, name tags, rivals on the map and the start lights. */
@@ -484,6 +525,8 @@ export class Game {
     race.cars = runners.length;
     race.position = positionOf(me, runners);
     race.label = countdownLabel(session.goAt - now);
+    const cue = this.cues.update(race.label, this.laps.completed, session.phase);
+    if (cue) this.audio.cue(cue);
 
     const { camera, mode } = this.director;
     this.nametags.begin();

@@ -1,7 +1,10 @@
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   resolve: { tsconfigPaths: true }, // `@/` is defined once, in tsconfig.json
+  // Asking the server for a file that isn't there would leave an error in everyone's console.
+  define: { __GLB_CAR__: existsSync(new URL('./public/models/supercar.glb', import.meta.url)) },
   server: {
     port: 5173,
     strictPort: true,
@@ -25,7 +28,8 @@ export default defineConfig({
         // Engine code changes rarely, so keep it cacheable apart from game code.
         codeSplitting: {
           groups: [
-            { name: 'three', test: /node_modules[\\/]three[\\/]/ },
+            // Without its model loader, which is fetched only when there is a model.
+            { name: 'three', test: /node_modules[\\/]three[\\/](?!examples[\\/]jsm[\\/](loaders|libs|utils[\\/]SkeletonUtils))/ },
             { name: 'postprocessing', test: /node_modules[\\/]postprocessing[\\/]/ },
           ],
         },

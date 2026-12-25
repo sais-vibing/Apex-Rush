@@ -100,3 +100,7 @@ export const gearAt = (speed: number, gear: number): number => {
   while (g > 1 && speed < tops[g - 2]! * 0.72) g--;
   return g;
 };
+
+/** Engine speed that goes with a road speed in that gear, for other players' cars: only their speed is sent. */
+export const rpmAt = (speed: number, gear: number): number =>
+  clamp((Math.abs(speed) / CAR.gearTopSpeed[Math.max(gear, 1) - 1]!) * CAR.redlineRpm, CAR.idleRpm, CAR.maxRpm);

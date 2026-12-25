@@ -12,6 +12,8 @@ export interface Peer {
   send(text: string): void;
   /** True while the peer's outgoing queue is backed up; car packets are skipped then. */
   congested(): boolean;
+  /** Drops the connection. */
+  close(): void;
 }
 
 interface Seat {
@@ -33,6 +35,10 @@ export class RoomHub {
     return this.rooms.size;
   }
 
+  get playerCount(): number {
+    return this.seats.size;
+  }
+
   receive(peer: Peer, text: string, now: number): void {
     if (this.overBudget(peer, now)) return;
     let data: unknown;
@@ -46,7 +52,7 @@ export class RoomHub {
       if (!seat || !unpackCar(data)) return;
       const peers = this.rooms.get(seat.room.code)!.peers;
       const out = JSON.stringify([seat.id, ...data]);
-      for (const id of seat.room.audience(seat.id)) {
+      for (const id of seat.room.audience(seat.id, now)) {
         const target = peers.get(id);
         if (target && !target.congested()) target.send(out);
       }
@@ -81,8 +87,13 @@ export class RoomHub {
   }
 
   tick(now: number): void {
-    for (const [code, { room }] of this.rooms) {
+    for (const [code, { room, peers }] of this.rooms) {
       room.tick(now);
+      for (const id of room.silent(now)) {
+        const peer = peers.get(id)!;
+        this.disconnect(peer, now);
+        peer.close();
+      }
       if (room.expired(now)) this.rooms.delete(code);
     }
   }

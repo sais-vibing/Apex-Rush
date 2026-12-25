@@ -9,6 +9,8 @@
 
 * { box-sizing: border-box; margin: 0; }
 
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
 html, body {
   height: 100%;
   overflow: hidden;
@@ -96,6 +98,10 @@ html, body {
 .icon { width: 46px; height: 46px; display: grid; place-items: center; }
 .icon svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; }
 .icon.camera { display: none; }
+.icon.mute path:first-child { fill: currentColor; }
+.icon.mute[aria-pressed='false'] .off, .icon.mute[aria-pressed='true'] .on { display: none; }
+.icon.mute[aria-pressed='true'] { color: var(--hot); }
+.icon:active { background: rgb(255 255 255 / 0.3); }
 .invite { display: none; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; font: 500 19px/1.15 'Barlow Condensed', sans-serif; text-align: left; }
 .invite small { display: block; font-size: 16px; color: var(--dim); }
 .invite b { font-weight: 600; letter-spacing: 0.04em; }
@@ -112,8 +118,11 @@ html, body {
 }
 .lights[data-go='true'] { color: #7dff8c; }
 .lights[data-long='true'] { font-size: clamp(40px, 6vw, 72px); }
-.notices { position: absolute; left: 50%; top: max(var(--edge), env(safe-area-inset-top)); transform: translateX(-50%); display: grid; gap: 6px; justify-items: center; }
-.notices p { padding: 6px 16px; background: var(--plate); font-size: 19px; white-space: nowrap; }
+#toasts {
+  position: fixed; left: 50%; top: max(var(--edge), env(safe-area-inset-top)); transform: translateX(-50%); width: max-content; max-width: min(92vw, 560px);
+  display: grid; gap: 6px; justify-items: center; pointer-events: none; text-align: center;
+}
+#toasts p { padding: 6px 16px; background: rgb(12 16 19 / 0.85); font-size: 19px; }
 
 /* The driving HUD, its touch pads and the name tags only exist while driving. */
 #hud, #touch { visibility: hidden; }
@@ -130,12 +139,13 @@ html, body {
 .tag b:empty + span { margin-left: 8px; }
 
 #touch { display: none; position: fixed; inset: 0; pointer-events: none; }
+#touch, #touch * { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .touch { position: absolute; bottom: max(18px, env(safe-area-inset-bottom)); display: grid; gap: 12px; pointer-events: auto; touch-action: none; }
 .touch-steer { left: max(18px, env(safe-area-inset-left)); grid-auto-flow: column; }
 .touch-pedals { right: max(18px, env(safe-area-inset-right)); grid-template-columns: auto auto; justify-items: end; align-items: end; }
 .pad {
   display: grid; place-items: center; width: 78px; height: 78px; border-radius: 50%; color: var(--ink); background: rgb(12 16 19 / 0.42);
-  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.4); font-weight: 600; font-size: 20px; -webkit-touch-callout: none;
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.4); font-weight: 600; font-size: 20px;
 }
 .pad svg { width: 42px; height: 42px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .pad[data-down] { background: rgb(255 255 255 / 0.4); }
@@ -151,7 +161,7 @@ html, body {
   /* Beside the steering pads: the middle belongs to the car. */
   .tach { right: auto; left: calc(max(18px, env(safe-area-inset-left)) + 200px); width: 108px; bottom: max(12px, env(safe-area-inset-bottom)); }
   .map { left: 50%; transform: translateX(-50%); bottom: auto; top: max(var(--edge), env(safe-area-inset-top)); width: 90px; height: 92px; }
-  .notices { top: 116px; }
+  :root:is([data-phase='countdown'], [data-phase='racing']) #toasts { top: 116px; }
   .laps dl { font-size: 18px; padding: 5px 10px; gap: 1px 14px; }
 }
 @media (pointer: coarse) and (orientation: portrait) {
@@ -164,8 +174,11 @@ html, body {
   .pad-brake, .pad-drift, .pad-nitro { width: 64px; height: 64px; }
   .pad-gas { width: 84px; height: 84px; }
   .lights { top: 30%; }
-  .notices { top: 270px; }
+  :root:is([data-phase='countdown'], [data-phase='racing']) #toasts { top: 270px; }
   .invite small { display: none; }
+  /* Position above the three buttons: side by side they would run into the lap panel. */
+  .corner-top { flex-wrap: wrap; justify-content: flex-end; width: 160px; }
+  .position { flex-basis: 100%; justify-content: flex-end; margin-right: 0; }
 }
 @media (max-width: 760px), (pointer: coarse) { .keys { display: none; } }
 @media (prefers-reduced-motion: reduce) { #boot { transition: none; } }

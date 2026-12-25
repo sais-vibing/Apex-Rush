@@ -1,45 +1,37 @@
 # Active State
 
-**Phase 4: all 12 visual effects, particles, live mirrors, puddles, trackside. COMPLETE.** Updated 2026-12-25. Next: Phase 5 (ship).
-**Git:** own repository in this folder since 2026-12-25, branch `main`, pushed to https://github.com/sais-vibing/Apex-Rush (public). The author is set for this repository only, to GitHub's noreply address: keep it, so no private email is published. The home folder above is a separate, empty repository: always run git from inside this folder.
+**Phase 5: sound, phones, optional GLB car, production. COMPLETE, not committed.** Updated 2026-12-25. Next: real phones, then a public deployment.
+**Git:** own repository in this folder, branch `main`, remote https://github.com/sais-vibing/Apex-Rush (public). The last commit is Phase 4 (829b093). All of Phase 5 is uncommitted. The author is set for this repository only, to GitHub's noreply address: keep it, so no private email is published. The home folder above is a separate, empty repository: always run git from inside this folder.
 
-## FPS (Intel Arc 140T, headless Edge, one run each, 24 s from the countdown on)
+## FPS (Intel Arc 140T, headless Edge, one run each)
 
-**Full lap, worst case, high, final build:** seven cars around the player all the way, everyone sliding and smoking, nitro. This is the number to trust.
+Full lap on high at 2160x1350, seven cars around the player all the way, everyone sliding and smoking, nitro, sound on. The seven are scripted clients that send over the real server.
 
-| View | Average | Slowest 250 m | 99% of frames under | Longest frames |
+| Build, view | Average | Slowest 250 m | 99% of frames under | Longest frame |
 |---|---|---|---|---|
-| Chase, lap 1 | 78 | 72 | 17 ms | 100 and 75 ms at 1611 m |
-| Chase, lap 2 | 74 | 67 | 25 ms | 50 ms at 1683 m |
-| Cockpit | 78 | 74 | 17 ms | none over 34 ms |
+| Production, chase | 71.5 | 62 | 25 ms | 34 ms |
+| Production, cockpit | 73.5 | 66 | 25 ms | 34 ms |
+| Dev server, chase, two laps | 68 and 63 | 59 and 55 | 25 ms | 33 and 41 ms |
+| Phase 4, dev, chase, no sound | 78 and 74 | 72 and 67 | 17 and 25 ms | 100 and 50 ms |
 
-- 0 shader compiles over all three laps. Each run also has one 41 to 66 ms frame in its first 0.1 s, when the test starts.
-- The 100 ms hitch did not repeat at the same place. Cause unknown.
-
-**After each stage:** the same scene as in Phase 3, first 650 m only. The player overtakes the scripted cars after about 11 s of racing, so the last part is mostly scenery. High is 2160x1350. The resolution governor never stepped down (ratio stayed at its maximum), so these are full-resolution numbers.
-
-| Stage | Chase | Cockpit | 99% of frames under |
-|---|---|---|---|
-| Phase 3 baseline | 94, 93 | 96 (217 ms stall on the first toggle) | 17 ms |
-| 1: particles, cascades, mirrors, foliage | 89 | not run | 17 ms |
-| 2: AO, rim light, fog, shafts, road detail | 86, 86 | not run | 18 ms |
-| 3: puddles, gantry, flags, crowd | 91 | 82 | 17 ms |
-| Final, high | 82 (79 in a 14 s run) | 80 | 25 ms |
-| Final, medium (1800x1125) | 103 | 119 (14 s run) | 17 ms |
-| Final, low (1440x900) | 118, 119 | not run | 17 ms |
-
-- Single runs of the same build differ by about 10 FPS, so don't read small differences as progress.
-- The screen refreshes at 120 Hz, so frames take 8.3 or 16.7 ms.
+- Resolution stayed at its maximum. 0 shader compiles, 0 texture uploads, 0 audio nodes added.
+- **Phase 5 costs no speed.** First 1100 m in chase view, builds taking turns, three runs each: Phase 4 73.2, 75.6, 73.7. Phase 5 with sound 74.5, 74.8, 74.8. Phase 5 muted 74.9, 74.9, 75.0. Dev server 75.1. Slowest 250 m about 72.
+- So the slow dev laps most likely came from other load on the PC (cause not confirmed). A busy PC can fall to 55 FPS in the tightest stretch (500 to 1000 m).
+- Phase 4's own rivals were moved inside the page, these come over the network.
+- The production figures come from the same bundle with only `window.__game` added.
+- Average on medium was 103 and on low 118 in Phase 4. Not measured again.
 
 ## Tested this sprint
 
-- `npm run typecheck` clean, `npm test` 130/130 (13 files), `npm run build` clean (one harmless notice: `node:module` externalized, from Jolt's Node branch).
-- New unit tests: no sparks when `impactCount` drops on a reset, one burst per hit, rail side, exhaust triggers, particle ring uploads, puddles culled by view and distance, reflection maths, reflection and rear view taking turns, mirror off in chase view, name tag positions never overlapping in 300 random crowds, shader patches present.
-- Five 8-car races with exit to menu: GPU geometries (155), textures (50), programs (48), physics bodies and WASM memory identical after every one. **While racing: 0 canvas uploads, 0 texture uploads, 0 shader compiles**, including the first cockpit toggle, R, nitro and ghosting.
-- Live quality switching low, medium, high in both directions: puddles, shafts and particle limit follow, memory returns to the same numbers.
-- Production build on its own server: WASM served, menu locked while loading, blocked download falls back to the mock with a message.
-- Screenshots in `docs/screenshots/`: drift, cockpit with rivals in the mirror, 8 cars at the gantry. The FPS number in them is lowered by taking the picture.
-- NOT tested: a real gamepad, real phones, other GPUs, real internet latency, Firefox, Safari. The rivals in the FPS runs are scripted.
+- `npm run typecheck` clean, `npm test` 177/177 (16 files), `npm run build` clean (one harmless notice: `node:module` externalized, from Jolt's Node branch).
+- **Leaks:** five 8-car races with exit to menu, on dev and production: geometries (155), textures (50), programs (48), physics bodies (5), WASM memory, DOM nodes and audio (1 context, 57 nodes) the same after every one.
+- **Sound (Edge, dev and production):** no context before the first tap, no console messages, asleep in the menu and when muted, M key, HUD icon, switch and slider work and are remembered. Recorded peaks 0.80 at most, about -13 dB while driving. Checked by levels and spectrogram, not by ear.
+- **Phones (Edge emulation, dev and production, 390x844, 844x390, 360x640, 667x375):** low by default, four fingers at once, slide from left to right, no scrolling or zooming, no overlapping HUD parts.
+- **Failures:** blocked WASM shows the toast and the car drives on the stand-in. Lost graphics context shows "Tap to reload". A frozen player was removed after 12.7 s and could rejoin.
+- **Production server:** run from exactly the files the Dockerfile copies. Health, caching, ETag, gzip (first visit 1.28 MB instead of 4.06), https redirect, no LAN address through a proxy, malformed requests and messages.
+- **GLB:** a plain Blender export and a meshopt-packed one, both test models, fed in by the test browser. Nothing was put in `public/`.
+- **Bug found and fixed:** a WebSocket request for `//` ended the whole server. The last commit (829b093) still has it.
+- **NOT tested:** real iPhone or Android, Safari, Firefox, a real cloudflared tunnel or cloud host, `docker build` (Docker wasn't running), Node 22 itself (this PC has 26), real `gltfpack` output, a gamepad, listening by ear.
 
 ## Known issues
 
@@ -53,6 +45,10 @@
 - Puddles are for looks only: no change in grip, no splashes.
 - Ghost cars have no rim light or baked occlusion.
 - A name tag can slide under the lap and position panels at the edge of the screen. In a tight bunch a tag pushed more than 7 rows up is hidden, and tags can cross for a moment while they glide to a new row.
+- Switching to another tab or app for more than 12 s during a race removes the player from it (locked phones look the same to the server). They can rejoin and wait in the lobby.
+- Rivals' engine sound is worked out from speed, because rpm isn't sent.
+- The stand-in physics has no contact between cars.
+- An iPhone's silent switch mutes the game.
 - Tyre smoke and the exhaust pops of other players are worked out from their movement, because throttle and slip aren't sent.
 
 ## Gotchas
@@ -70,41 +66,60 @@
 - `bufferSubData` with a length of 0 uploads the whole buffer: `Particles.flush` never sends an empty range.
 - Paint `clearcoat` must never be 0, or that colour compiles its own shader.
 - Sun highlights are capped at 2.0 in `shaders.ts`, or bloom turns a glint on glass into a floodlight.
+- A new or removed `public/models/supercar.glb` is noticed only after a dev restart or a new build (`__GLB_CAR__` in `vite.config.ts`).
+- Scripted test clients must keep sending car state, or the server drops them after 12 s.
+- `server/app.ts` keeps gzipped files in memory, keyed by size and date.
 
 ## Next 3 steps
 
-1. Phase 5: engine, tyre and impact sound from the same telemetry `CarEffects` reads.
-2. Real-phone pass (memory, speed on low, touch).
-3. Deploy. A GLB car can follow behind `CarModel`.
+1. Commit and push Phase 5 (the user decides). It contains the server crash fix.
+2. Test on real phones over Wi-Fi: speed on low, sound after the first tap, touch, locking the screen.
+3. First deployment with the Dockerfile, one instance, health check `/api/health`.
 
 ## Files (lines)
 
 | File | Lines |
 |---|---|
 | `package.json` | 37 |
-| `vite.config.ts` | 36 |
+| `vite.config.ts` | 40 |
 | `tsconfig.json` | 21 |
-| `index.html` | 19 |
-| `server/Room.ts` | 181 |
-| `server/RoomHub.ts` | 116 |
-| `server/app.ts` | 103 |
-| `server/index.ts` | 23 |
+| `index.html` | 26 |
+| `Dockerfile` | 22 |
+| `.dockerignore` | 9 |
+| `docs/play-with-friends.md` | 73 |
+| `docs/blender-export.md` | 64 |
+| `server/Room.ts` | 200 |
+| `server/RoomHub.ts` | 127 |
+| `server/app.ts` | 153 |
+| `server/index.ts` | 27 |
 | `server/lan.ts` | 20 |
+| `server/origin.ts` | 32 |
 | `server/tsconfig.json` | 9 |
+| `src/audio/AudioEngine.ts` | 252 |
+| `src/audio/CarVoice.ts` | 133 |
+| `src/audio/RaceCues.ts` | 28 |
+| `src/audio/Rivals.ts` | 128 |
+| `src/audio/Shots.ts` | 54 |
+| `src/audio/mix.ts` | 46 |
+| `src/audio/nodes.ts` | 37 |
+| `src/audio/synth.ts` | 119 |
+| `src/build.d.ts` | 2 |
 | `src/camera/CameraDirector.ts` | 185 |
-| `src/core/Game.ts` | 516 |
+| `src/core/Game.ts` | 559 |
 | `src/core/Loop.ts` | 58 |
-| `src/core/config.ts` | 102 |
+| `src/core/async.ts` | 6 |
+| `src/core/config.ts` | 111 |
 | `src/core/math.ts` | 53 |
-| `src/core/settings.ts` | 75 |
+| `src/core/settings.ts` | 83 |
 | `src/fastnoise-lite.d.ts` | 14 |
-| `src/fx/CarEffects.ts` | 206 |
+| `src/fx/CarEffects.ts` | 230 |
 | `src/fx/Particles.ts` | 263 |
 | `src/input/GamepadSource.ts` | 52 |
-| `src/input/InputManager.ts` | 105 |
-| `src/input/TouchControls.ts` | 75 |
-| `src/main.ts` | 46 |
-| `src/net/RemoteCars.ts` | 150 |
+| `src/input/InputManager.ts` | 112 |
+| `src/input/TouchControls.ts` | 84 |
+| `src/input/pointers.ts` | 50 |
+| `src/main.ts` | 81 |
+| `src/net/RemoteCars.ts` | 151 |
 | `src/net/RoomClient.ts` | 69 |
 | `src/net/SnapshotBuffer.ts` | 102 |
 | `src/net/invite.ts` | 51 |
@@ -113,7 +128,7 @@
 | `src/physics/Traffic.ts` | 123 |
 | `src/physics/carHull.ts` | 33 |
 | `src/physics/colliders.ts` | 76 |
-| `src/physics/loadJolt.ts` | 11 |
+| `src/physics/loadJolt.ts` | 21 |
 | `src/race/Session.ts` | 186 |
 | `src/race/countdown.ts` | 6 |
 | `src/race/phase.ts` | 15 |
@@ -126,22 +141,24 @@
 | `src/render/offscreen.ts` | 25 |
 | `src/render/shaders.ts` | 202 |
 | `src/render/shadowVariants.ts` | 30 |
-| `src/ui/Hud.ts` | 199 |
-| `src/ui/Menus.ts` | 402 |
+| `src/ui/Hud.ts` | 198 |
+| `src/ui/Menus.ts` | 412 |
 | `src/ui/Nametags.ts` | 131 |
+| `src/ui/Toasts.ts` | 13 |
 | `src/ui/dom.ts` | 17 |
 | `src/ui/format.ts` | 8 |
-| `src/ui/hud.css` | 171 |
+| `src/ui/hud.css` | 184 |
 | `src/ui/menus.css` | 154 |
 | `src/ui/stacking.ts` | 34 |
-| `src/vehicle/CarModel.ts` | 204 |
+| `src/vehicle/CarModel.ts` | 210 |
 | `src/vehicle/Cockpit.ts` | 350 |
 | `src/vehicle/GlyphReadout.ts` | 51 |
 | `src/vehicle/JoltVehicleController.ts` | 484 |
-| `src/vehicle/MockVehicleController.ts` | 168 |
+| `src/vehicle/MockVehicleController.ts` | 181 |
 | `src/vehicle/carBody.ts` | 155 |
-| `src/vehicle/carParts.ts` | 209 |
-| `src/vehicle/handling.ts` | 102 |
+| `src/vehicle/carParts.ts` | 222 |
+| `src/vehicle/glbCar.ts` | 127 |
+| `src/vehicle/handling.ts` | 106 |
 | `src/vehicle/occlusion.ts` | 50 |
 | `src/vehicle/paints.ts` | 25 |
 | `src/vehicle/types.ts` | 144 |
@@ -160,19 +177,22 @@
 | `src/world/sun.ts` | 8 |
 | `src/world/surface.ts` | 62 |
 | `src/world/textures.ts` | 287 |
+| `tests/audio.test.ts` | 414 |
 | `tests/carBody.test.ts` | 19 |
 | `tests/effects.test.ts` | 205 |
 | `tests/gamepad.test.ts` | 54 |
+| `tests/glb.test.ts` | 112 |
 | `tests/governor.test.ts` | 46 |
 | `tests/helpers.ts` | 44 |
 | `tests/jolt.test.ts` | 303 |
 | `tests/lap.test.ts` | 35 |
-| `tests/multiplayer.test.ts` | 188 |
+| `tests/multiplayer.test.ts` | 196 |
 | `tests/protocol.test.ts` | 47 |
-| `tests/room.test.ts` | 188 |
-| `tests/server.test.ts` | 70 |
+| `tests/room.test.ts` | 236 |
+| `tests/server.test.ts` | 194 |
+| `tests/touch.test.ts` | 71 |
 | `tests/vehicle.test.ts` | 83 |
 | `tests/views.test.ts` | 188 |
 | `tests/world.test.ts` | 93 |
 
-Totals: src 8406, server 452, tests 1563.
+Totals: src 9605, server 568, tests 2340.

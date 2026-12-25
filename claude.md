@@ -16,12 +16,13 @@ The user runs `/clear` about every 2 prompts. Continuity lives in these files, n
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Room server (127.0.0.1:5174) and Vite together. http://localhost:5173, and phones on the same Wi-Fi via this PC's address |
-| `npm run build` then `npm run start` | Production: game, `/ws` and `/api` on one port, http://localhost:3000 (`PORT` overrides) |
+| `npm run build` then `npm run start` | Production: game, `/ws` and `/api` on one port, http://localhost:3000 (`PORT` overrides, `FORCE_HTTPS=0` turns off the http to https redirect) |
+| `docker build -t apex-rush .` | Image with only `dist`, `server`, `protocol.ts` and `ws`. Guide: `docs/play-with-friends.md` |
 | `npm run typecheck` / `npm test` / `npm run build` | Run all three before calling anything done |
 
-URL flags: `?room=CODE` opens the join prompt. `?physics=mock` swaps Jolt for the simple stand-in (no contact between cars). `?q=high`, `?q=medium`, `?q=low` beat the saved setting (default is low on touch devices). Dev builds expose `window.__game`.
+URL flags: `?room=CODE` opens the join prompt. `?physics=mock` swaps Jolt for the simple stand-in (no contact between cars). `?q=high`, `?q=medium`, `?q=low` beat the saved setting (default is low on touch devices). `?car=glb` demands `public/models/supercar.glb`, `?car=code` ignores it. Dev builds expose `window.__game`.
 
-Two players on one PC: use two windows, not two tabs (a hidden tab stops rendering, so its car stands still). Make one private, since windows share the saved name.
+Two players on one PC: use two windows, not two tabs (a hidden tab stops sending, so the server removes it from the race after 12 s). Make one private, since windows share the saved name.
 
 ## World convention (do not break)
 
@@ -35,7 +36,8 @@ Two players on one PC: use two windows, not two tabs (a hidden tab stops renderi
 ```
 server/                      Node runs these .ts files directly: erasable syntax only, relative imports end in .ts
   index.ts                   entry, ports, --serve
-  app.ts                     http + ws, static files, /api/lan-info (answers loopback hosts only), heartbeat
+  app.ts                     http + ws, static files, /api/lan-info, /api/health, caching, gzip, heartbeat
+  origin.ts                  who counts as local, http to https for public hosts
   RoomHub.ts                 connections <-> rooms, validation, rate limit   (no sockets, tested directly)
   Room.ts                    lobby, countdown, results, host migration       (no timers, time is passed in)
   lan.ts                     picks the Wi-Fi address
@@ -43,7 +45,7 @@ src/
   main.ts                    boot, font preload, error message
   core/     Game.ts          composition root, system order
             Loop.ts  config.ts  math.ts
-            settings.ts      settings and profile, localStorage
+            settings.ts      settings and profile, localStorage        async.ts  inTime (timeout)
   race/     Session.ts       phases, room connection, countdown clock, results. No DOM, no rendering
             phase.ts  ranking.ts  countdown.ts
   net/      protocol.ts      messages, limits, validation. Shared with server/, so NO imports in it
@@ -60,13 +62,18 @@ src/
   physics/  loadJolt.ts      lazy WASM load, browser only      PhysicsWorld.ts  layers, static bodies, contacts
             colliders.ts     road, verge, rail, terrain shapes  carHull.ts  convex body
             Traffic.ts       other cars as kinematic bodies, ghosting
+            glbCar.ts        optional Blender car -> the same CarParts (docs/blender-export.md)
+  audio/    AudioEngine.ts   context, unlock, mute, mix, sleep   CarVoice.ts  engine, tyres, wind, nitro of the player
+            Rivals.ts        3 closest cars, panned          Shots.ts  8 channels for one-shot sounds
+            RaceCues.ts      beeps, lap chime, finish        mix.ts  telemetry -> levels, pure
+            synth.ts         waves and baked shots, pure     nodes.ts  Glide and small helpers
   camera/   CameraDirector.ts  one camera, ChaseRig + CockpitRig + OrbitRig (menus)
   render/   RenderPipeline.ts  HDR composer         ResolutionGovernor.ts  adaptive resolution
             shaders.ts       EVERY change to three.js' own shaders (cascades, fog, FOLIAGE, RIM_LIGHT, VERTEX_AO, SWAY, CROWD)
             layers.ts        which passes draw an object    offscreen.ts  extra views, drawn before the main picture
             shadowVariants.ts  warms up three's shared shadow shader
             RearView.ts      live mirrors                   PuddleReflection.ts  planar reflection
-  fx/       Particles.ts     one pool, one draw call        CarEffects.ts  VehicleState -> smoke, dust, sparks, flames
+  fx/       Particles.ts     one pool, one draw call        CarEffects.ts  VehicleState -> smoke, dust, sparks, flames, and the same triggers for sound
   world/    TrackPath.ts     centre-line maths, no meshes    grid.ts  start slots
             surface.ts       cross-sections shared by the meshes and the colliders
             TerrainField.ts  terrain heights, no meshes
@@ -75,11 +82,14 @@ src/
             Puddles.ts       wet patches and caustics       LightShafts.ts  sunbeam cards
             Trackside.ts     gantry, flags, crowd
   input/    InputManager.ts  GamepadSource.ts  TouchControls.ts
-  ui/       Hud.ts  hud.css  Menus.ts  menus.css  Nametags.ts  stacking.ts  dom.ts  format.ts
+            pointers.ts      which finger holds which pad, no DOM
+  ui/       Hud.ts  hud.css  Menus.ts  menus.css  Nametags.ts  Toasts.ts  stacking.ts  dom.ts  format.ts
 tests/                       vitest, node environment, no DOM. server.test.ts uses real sockets
 docs/brief.md                the user's full original spec, verbatim
 docs/reference/              1-chase (user's 5xjpgx794628.jpg), 2-cockpit (ab9a27-2-backup.jpg),
                              3-pack-racing (2xjpgx1d7fd5.jpg)
+docs/play-with-friends.md, docs/blender-export.md   user guides
+Dockerfile                   multi-stage, Node 22
 docs/screenshots/            how the game looks now, one set per phase
 ```
 
@@ -116,6 +126,14 @@ Rules:
 - `renderer.info` and `updateMatrixWorld` are handled once per frame in the pipeline. `clock` (`shaders.ts`) is the effects time. It stops with the world.
 - Effects start on changes. A drop in `impactCount` is a reset, never a hit. `impactPoint` goes stale while scraping, so `CarEffects` works out the rail side itself.
 
+## Audio rules
+
+- **The node graph is fixed:** 57 nodes, built at the first tap or key press, never added to while driving. Engine, tyres and rivals run all the time at gain 0 and are only turned up. One-shots go through `Shots` (buffer sources on 8 fixed channels).
+- Change parameters only through `Glide`: it skips unchanged and non-finite values. Never set `.value` per frame.
+- Mapping numbers belong in `mix.ts`, waveforms in `synth.ts`. Both are pure and tested.
+- `CarEffects` finds the triggers (hit, pop, shift, slide, verge, scrape) once, for particles and sound together. A drop in `impactCount` is a reset, never a hit.
+- The context sleeps 0.7 s after silence (menu, muted, volume 0, hidden page) and wakes in `sync()`. The gesture listeners stay for good, because iOS can interrupt the sound at any time. In the lobby it stays awake, so the countdown is heard.
+
 ## API contracts
 
 ```ts
@@ -125,7 +143,7 @@ interface IVehicleController { readonly state: VehicleState; readonly traffic: I
 interface ITraffic { move(id, pose, ghost, dt): void; remove(id): void }   // before every step, for every car
 // VehicleState: position, quaternion, linearVelocity, angularVelocity, wheels[4]{spin, steer, offsetY},
 //   yaw (unwrapped), speed, steer, throttle, brake, handbrake, nitroActive, nitro, rpm, gear, slip
-//   For effects and sound (Phase 4 reads these): isDrifting, driftIntensity 0..1, impactImpulse (N s, fades out),
+//   For effects and sound: isDrifting, driftIntensity 0..1, impactImpulse (N s, fades out),
 //   impactCount (+1 per hit, back to 0 on reset), impactPoint, scraping, groundedWheels 0..4,
 //   wheels[i].slip 0..1, wheels[i].grounded, groundY, ghost
 //   interpolate(a, b, t) smooths rendering between fixed steps
@@ -136,6 +154,10 @@ interface ITraffic { move(id, pose, ghost, dt): void; remove(id): void }   // be
 - Rooms: `/?room=CODE`, 5 characters, 8 players, kept 30 s when empty so a reload can return. The longest-present player inherits the host role.
 - Lobby messages are JSON objects (`ClientMessage`, `ServerMessage`). Car state is a bare array of 13 numbers, 20 Hz: `t, x, y, z, qx, qy, qz, qw, speed, steer, flags(1 brake, 2 nitro, 4 ghost), lap, progress`. The server puts the player id in front and relays it to racing players only.
 - `t` is the sender's simulation clock. `SnapshotBuffer` estimates the offset and draws 100 ms behind: position lerp, quaternion slerp, 200 ms of coasting when packets are late, a jump instead of a slide after a reset. Wheel spin, wheel angle and suspension are derived on arrival.
+- **Stale players:** ping every 5 s, dropped after two missed (10 to 15 s). A locked phone still answers pings, so a racing player who sends no car state for 12 s is dropped too (`SILENT_MS`). Lobby and finished players are exempt.
+- Invite links copy the page's own origin, so a public host reached over http (`X-Forwarded-Proto`) is redirected to https first. The LAN address is told only to a browser on this very machine, never through a proxy.
+- One server instance only: rooms live in memory.
+- Anything thrown in the `upgrade` handler ends the process and every race. Parse request addresses with `pathOf`.
 - Countdown is sent as a duration (3.9 s), never as a clock time.
 - Race time is the client's, unless it is more than 1.5 s off the server's clock. Anyone still driving 60 s after the winner gets "Did not finish". Joining mid-race means waiting in the lobby.
 - Clients own their car, so there is no cheat protection beyond validation.
@@ -167,6 +189,7 @@ interface ITraffic { move(id, pose, ghost, dt): void; remove(id): void }   // be
 | Tailwind | plain CSS | Two files cover HUD and menus |
 | PartyKit, Colyseus or Socket.io | own `ws` server in `server/` | User's decision for Phase 2: no hosted service |
 | Hermite interpolation | linear, 100 ms buffer | User's Phase 2 spec |
+| KTX2 textures for the GLB car | meshopt only, PNG or JPEG textures | The Basis transcoder adds about 500 KB for one optional model |
 | Ferrari 458/488 | original unbranded car | Badges and likeness need a licence for a public game |
 
 ## The 12 graphics techniques
@@ -197,6 +220,10 @@ All complete.
 
 - **Phase 4, visuals:** the 12 techniques above, pooled particles, live mirrors, puddles, gantry, flags, spectators, name tags that stack instead of overlapping (hidden when pushed more than 7 rows up), three quality tiers that switch live.
 
+- **Phase 5, ship:** procedural sound with mute and volume, phone defaults and multi-touch by pointer id, toast and stand-in physics when the WASM fails, reload prompt when the graphics context is lost, stale players removed, optional GLB car, gzip, caching, health check, https links, Dockerfile, guides.
+
 ## Backlog
 
-- **Phase 5, ship:** GLB car via gltfpack/KTX2, engine audio, real-phone performance pass, deploy.
+- Test on a real iPhone and Android phone, then tune `low`.
+- First public deployment.
+- Ideas: camber and elevation (starts in `surface.ts`), grip change in puddles, a finished Blender car.

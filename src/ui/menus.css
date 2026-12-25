@@ -56,7 +56,7 @@
 @keyframes loading { from { transform: translateX(-60%) scaleX(0.5); } to { transform: translateX(110%) scaleX(0.5); } }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.45; cursor: default; transform: none; }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .btn:hover:not(:disabled) { background: rgb(255 255 255 / 0.16); }
   .btn.primary:hover:not(:disabled) { background: var(--accent-hi); }
 }

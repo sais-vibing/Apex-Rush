@@ -1,5 +1,6 @@
 import { h } from '@/ui/dom';
 import type { TouchButton } from './InputManager';
+import { HeldPads, padAt, type Box } from './pointers';
 
 interface Pad {
   id: string;
@@ -25,10 +26,17 @@ const PEDALS: readonly Pad[] = [
  * cluster tracks its pointers itself instead of relying on per-button events.
  */
 export class TouchControls {
-  private readonly pointers = new Map<number, Pad>();
+  private readonly fingers = new HeldPads<Pad>();
+  private readonly buttons: { pad: Pad; el: HTMLElement }[] = [];
 
   constructor(root: HTMLElement, private readonly held: Set<TouchButton>) {
     root.append(this.cluster('steer', STEER), this.cluster('pedals', PEDALS));
+  }
+
+  /** Lets go of everything, for when the lift of a finger can't be seen: a phone call, a hidden page, the pause menu. */
+  release(): void {
+    this.fingers.clear();
+    this.sync();
   }
 
   private cluster(name: string, pads: readonly Pad[]): HTMLElement {
@@ -36,26 +44,26 @@ export class TouchControls {
       const el = h('div', { class: `pad pad-${pad.id}`, 'aria-label': pad.label, role: 'button' });
       if (pad.icon) el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${pad.icon}"/></svg>`;
       else el.textContent = pad.label;
+      this.buttons.push({ pad, el });
       return el;
     });
     const el = h('div', { class: `touch touch-${name}` }, ...buttons);
-    let rects: DOMRect[] = [];
+    let boxes: Box[] = [];
 
     const track = (e: PointerEvent): void => {
-      const hit = rects.findIndex((r) => e.clientX >= r.left - 6 && e.clientX <= r.right + 6 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6);
-      const pad = pads[hit];
-      if (pad === this.pointers.get(e.pointerId)) return;
-      if (pad) this.pointers.set(e.pointerId, pad);
-      else this.pointers.delete(e.pointerId);
-      this.sync(pads, buttons);
+      if (this.fingers.put(e.pointerId, pads[padAt(e.clientX, e.clientY, boxes)] ?? null)) this.sync();
     };
     const end = (e: PointerEvent): void => {
-      if (this.pointers.delete(e.pointerId)) this.sync(pads, buttons);
+      if (this.fingers.put(e.pointerId, null)) this.sync();
     };
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      el.setPointerCapture(e.pointerId);
-      rects = buttons.map((b) => b.getBoundingClientRect());
+      boxes = buttons.map((b) => b.getBoundingClientRect());
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // The finger is already gone again. Its pointerup or pointercancel still arrives.
+      }
       track(e);
     });
     el.addEventListener('pointermove', (e) => {
@@ -63,13 +71,14 @@ export class TouchControls {
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) el.addEventListener(type, end);
     el.addEventListener('contextmenu', (e) => e.preventDefault()); // long press
+    // iOS starts its text loupe and double-tap zoom from touch events, whatever pointerdown said.
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     return el;
   }
 
-  private sync(pads: readonly Pad[], buttons: readonly HTMLElement[]): void {
-    const pressed = [...this.pointers.values()];
+  private sync(): void {
     this.held.clear();
-    for (const pad of pressed) for (const b of pad.presses) this.held.add(b);
-    pads.forEach((pad, i) => buttons[i]!.toggleAttribute('data-down', pressed.includes(pad)));
+    for (const pad of this.fingers.all()) for (const b of pad.presses) this.held.add(b);
+    for (const { pad, el } of this.buttons) el.toggleAttribute('data-down', this.fingers.has(pad));
   }
 }

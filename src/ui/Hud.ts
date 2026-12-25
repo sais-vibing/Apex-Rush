@@ -9,7 +9,6 @@ import { MAX_PLAYERS } from '@/net/protocol';
 import type { VehicleState } from '@/vehicle/types';
 import type { LapTimer } from '@/world/LapTimer';
 import type { TrackPath } from '@/world/TrackPath';
-import { h } from './dom';
 import { formatTime, gearLabel } from './format';
 
 const SWEEP = 135;
@@ -24,6 +23,7 @@ const arc = (from: number, to: number, r: number): string =>
 export interface HudActions {
   pause(): void;
   camera(): void;
+  mute(): void;
   invite(): void;
 }
 
@@ -46,7 +46,7 @@ export class Hud {
   constructor(private readonly root: HTMLElement, path: TrackPath, actions: HudActions) {
     root.innerHTML = template(path);
     for (const node of root.querySelectorAll<HTMLElement | SVGElement>('[data-id]')) this.el[node.dataset.id!] = node;
-    for (const id of ['pause', 'camera', 'invite'] as const) {
+    for (const id of ['pause', 'camera', 'mute', 'invite'] as const) {
       this.el[`btn-${id}`]!.addEventListener('click', (e) => {
         (e.currentTarget as HTMLElement).blur(); // or Space would press it again while driving
         actions[id]();
@@ -65,11 +65,8 @@ export class Hud {
     if (qr !== null) this.el.qr!.innerHTML = qr;
   }
 
-  notice(text: string): void {
-    const line = h('p', {}, text);
-    this.el.notices!.append(line);
-    while (this.el.notices!.childElementCount > 3) this.el.notices!.firstElementChild!.remove();
-    window.setTimeout(() => line.remove(), 4000);
+  setMuted(on: boolean): void {
+    this.attr('btn-mute', 'aria-pressed', String(on));
   }
 
   /** Opponent on the map, by slot 0..6. Pass null to hide the slot. */
@@ -178,12 +175,15 @@ const template = (path: TrackPath): string => {
       <text class="speed" data-id="speed" x="100" y="134">0</text>
       <text class="unit" x="100" y="160">MPH</text>
     </svg>
-    <p class="keys"><kbd>WASD</kbd> drive <kbd>Space</kbd> drift <kbd>Shift</kbd> nitro <kbd>C</kbd> view <kbd>R</kbd> reset <kbd>Esc</kbd> pause</p>
+    <p class="keys"><kbd>WASD</kbd> drive <kbd>Space</kbd> drift <kbd>Shift</kbd> nitro <kbd>C</kbd> view <kbd>R</kbd> reset <kbd>M</kbd> mute <kbd>Esc</kbd> pause</p>
     <section class="corner">
       <div class="corner-top">
         <div class="position"><span>Pos</span><b data-id="position">1</b><i data-id="cars"></i></div>
         <button type="button" class="icon camera" data-id="btn-camera" aria-label="Change camera" tabindex="-1">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </button>
+        <button type="button" class="icon mute" data-id="btn-mute" aria-label="Mute sound" aria-pressed="false" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.7a7.5 7.5 0 0 1 0 10.6"/><path class="off" d="m16 9.5 5 5m0-5-5 5"/></svg>
         </button>
         <button type="button" class="icon" data-id="btn-pause" aria-label="Pause" tabindex="-1">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>
@@ -194,6 +194,5 @@ const template = (path: TrackPath): string => {
       </button>
       <output class="fps" data-id="fps"></output>
     </section>
-    <p class="lights" data-id="lights" role="status"></p>
-    <div class="notices" data-id="notices" role="status"></div>`;
+    <p class="lights" data-id="lights" role="status"></p>`;
 };

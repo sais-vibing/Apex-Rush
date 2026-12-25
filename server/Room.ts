@@ -7,6 +7,11 @@ import {
 const EMPTY_GRACE_MS = 30_000;
 /** How far a reported race time may stray from the server's own clock before the server's wins. */
 const TIME_TOLERANCE_S = 1.5;
+/**
+ * A racing car sends 20 packets a second, so this much silence means the phone is locked or the page is hidden.
+ * Pings can't tell: the browser answers them for a page that is frozen.
+ */
+export const SILENT_MS = 12_000;
 
 type Send = (playerId: number, message: ServerMessage) => void;
 
@@ -22,6 +27,9 @@ export class Room {
   private nextId = 1;
   private race = 0;
   private goAt = 0;
+  private startedAt = 0;
+  /** When each player's car last sent something. */
+  private readonly heard = new Map<number, number>();
   private deadline = Infinity;
   private emptySince: number;
 
@@ -60,6 +68,7 @@ export class Room {
 
   leave(id: number, now: number): void {
     if (!this.players.delete(id)) return;
+    this.heard.delete(id);
     if (this.players.size === 0) {
       this.emptySince = now;
       this.phase = 'lobby';
@@ -98,11 +107,20 @@ export class Room {
   }
 
   /** Ids that should receive this car's packet. Empty when the sender isn't on the track. */
-  audience(id: number): number[] {
+  audience(id: number, now: number): number[] {
     if (!this.players.get(id)?.racing) return [];
+    this.heard.set(id, now);
     const out: number[] = [];
     for (const p of this.players.values()) if (p.racing && p.id !== id) out.push(p.id);
     return out;
+  }
+
+  /** Players who should be driving but have gone quiet. Whoever has finished, or waits in the lobby, may rest. */
+  silent(now: number): number[] {
+    if (this.phase === 'lobby') return [];
+    return this.results
+      .filter(({ id, status }) => status === 'racing' && this.players.has(id) && now - Math.max(this.heard.get(id) ?? 0, this.startedAt) > SILENT_MS)
+      .map(({ id }) => id);
   }
 
   /** Call a few times a second. */
@@ -119,6 +137,7 @@ export class Room {
   private start(now: number): void {
     this.phase = 'countdown';
     this.race++;
+    this.startedAt = now;
     this.goAt = now + COUNTDOWN_MS;
     this.deadline = Infinity;
     this.results = [];

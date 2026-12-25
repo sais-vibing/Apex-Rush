@@ -1,13 +1,22 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { COUNTDOWN_MS, FINISH_GRACE_MS, packCar, type ServerMessage } from '@/net/protocol';
 import { pickLanAddress } from '../server/lan';
+import { SILENT_MS } from '../server/Room';
 import { RoomHub, type Peer } from '../server/RoomHub';
 
 class Client implements Peer {
   readonly messages: ServerMessage[] = [];
   readonly cars: number[][] = [];
   slow = false;
-  constructor(readonly hub: RoomHub) {}
+  /** False for a locked phone: the connection stays, but no car packets come. */
+  awake = true;
+  closed = false;
+  constructor(readonly hub: RoomHub) {
+    everyone.push(this);
+  }
+  close(): void {
+    this.closed = true;
+  }
   send(text: string): void {
     const m = JSON.parse(text);
     (Array.isArray(m) ? this.cars : this.messages).push(m);
@@ -30,9 +39,14 @@ class Client implements Peer {
 
 let clock = 0;
 let hub: RoomHub;
+let everyone: Client[] = [];
+/** Lets time pass, with every awake player's car sending as it would. */
 const wait = (ms: number): void => {
-  clock += ms;
-  hub.tick(clock);
+  for (let left = ms; left > 0; left -= 1000) {
+    clock += Math.min(left, 1000);
+    for (const c of everyone) if (c.awake) c.say(car);
+    hub.tick(clock);
+  }
 };
 const host = (name = 'Host'): Client => new Client(hub).say({ type: 'create', profile: { name, paint: 'crimson' } });
 const join = (code: string, name = 'Guest'): Client => new Client(hub).say({ type: 'join', code, profile: { name, paint: 'yellow' } });
@@ -40,6 +54,7 @@ const car = packCar({ t: 1, x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed:
 
 beforeEach(() => {
   clock = 10_000;
+  everyone = [];
   hub = new RoomHub(Math.random);
 });
 
@@ -167,6 +182,39 @@ describe('race', () => {
     b.slow = false;
     a.say(car);
     expect(b.cars).toHaveLength(1);
+  });
+
+  it('drops a player whose phone is locked, so the race can end without them', () => {
+    const [a, b] = start() as [Client, Client];
+    wait(COUNTDOWN_MS);
+    wait(5000);
+    b.awake = false;
+    wait(SILENT_MS - 2000);
+    expect(b.closed).toBe(false);
+    wait(3000);
+    expect(b.closed).toBe(true);
+    expect(a.closed).toBe(false);
+    expect(a.room.players.map((p) => p.name)).toEqual(['Host']);
+    expect(hub.playerCount).toBe(1);
+    a.say({ type: 'finish', race: 1, time: 17, best: 17 });
+    expect(a.last('results')).toMatchObject({ over: true, rows: [{ name: 'Host', status: 'finished' }, { name: 'G0', status: 'dnf' }] });
+  });
+
+  it('drops a player who was already gone at the start, but nobody who rests in the lobby or has finished', () => {
+    const a = host();
+    const b = join(a.room.code, 'Sleeper');
+    a.awake = b.awake = false;
+    wait(120_000);
+    expect(a.closed || b.closed).toBe(false);
+    const c = join(a.room.code, 'Late');
+    a.awake = true;
+    a.say({ type: 'start' });
+    wait(SILENT_MS + 1000);
+    expect([a.closed, b.closed, c.closed]).toEqual([false, true, false]);
+    a.say({ type: 'finish', race: 1, time: 9, best: 9 });
+    a.awake = false;
+    wait(30_000);
+    expect(a.closed).toBe(false);
   });
 
   it('survives garbage and floods', () => {

@@ -13,6 +13,16 @@ const AT_RAIL = TRACK.carLimit - 0.15;
 /** Cars further away than this get no particles. */
 const REACH = 130;
 
+/** Told what the effects show, so what is heard matches it. Only the player's car has one. */
+export interface CarSounds {
+  /** Every frame. Each 0..1: rubber sliding on the road, wheels rolling on dirt, bodywork scraping. */
+  touch(slide: number, verge: number, scrape: number): void;
+  hit(impulse: number): void;
+  /** One bang from the exhaust. */
+  pop(power: number): void;
+  shift(): void;
+}
+
 const rnd = (spread: number): number => (Math.random() - 0.5) * 2 * spread;
 
 /**
@@ -32,6 +42,9 @@ export class CarEffects {
   private sparksDue = 0;
   private flamesDue = 0;
   private pathIndex = -1;
+  /** This frame's contact, see `CarSounds.touch`. */
+  private slide = 0;
+  private verge = 0;
   private readonly p = new Vector3();
   private readonly v = new Vector3();
   private readonly right = new Vector3();
@@ -46,7 +59,7 @@ export class CarEffects {
   }
 
   /** Once per frame with the drawn state. `eye` is the camera, for detail by distance. */
-  update(s: VehicleState, path: TrackPath, eye: Vector3, dt: number, out: ParticleSink): void {
+  update(s: VehicleState, path: TrackPath, eye: Vector3, dt: number, out: ParticleSink, sounds: CarSounds | null = null): void {
     // Edges are tracked even when nothing is drawn, or a car coming into view would replay them.
     // The count falls back to 0 when a car is reset: that is not a hit.
     const hit = s.impactCount > this.hits;
@@ -76,9 +89,14 @@ export class CarEffects {
 
     this.tyres(s, lateral, rx, rz, detail, dt, out);
     if (hit) this.burst(s, detail, out);
-    this.scrape(s, lateral, rx, rz, detail, dt, out);
-    if (shifted && s.speed > 10) this.pop(s, 1, out);
-    if (nitroOn) this.pop(s, 1.7, out);
+    const scraping = this.scrape(s, lateral, rx, rz, detail, dt, out);
+    if (sounds) {
+      sounds.touch(this.slide, this.verge, scraping ? clamp(Math.abs(s.speed) / 45, 0.12, 1) : 0);
+      if (hit) sounds.hit(s.impactImpulse);
+      if (shifted) sounds.shift();
+    }
+    if (shifted && s.speed > 10) this.pop(s, 1, out, sounds);
+    if (nitroOn) this.pop(s, 1.7, out, sounds);
     if (lifted) {
       this.pops = 2 + Math.floor(Math.random() * 2);
       this.popIn = 0.04;
@@ -86,7 +104,7 @@ export class CarEffects {
     if (this.pops > 0 && (this.popIn -= dt) <= 0) {
       this.pops--;
       this.popIn = 0.06 + Math.random() * 0.1;
-      this.pop(s, 0.55 + Math.random() * 0.5, out);
+      this.pop(s, 0.55 + Math.random() * 0.5, out, sounds);
     }
     if (s.nitroActive) this.jet(s, detail, dt, out);
   }
@@ -95,6 +113,7 @@ export class CarEffects {
   private tyres(s: VehicleState, lateral: number, rx: number, rz: number, detail: number, dt: number, out: ParticleSink): void {
     const { p, v } = this;
     const pace = Math.abs(s.speed);
+    this.slide = this.verge = 0;
     for (let i = 0; i < 4; i++) {
       const wheel = s.wheels[i]!;
       const hub = CAR.wheels[i]!;
@@ -103,6 +122,8 @@ export class CarEffects {
       const onVerge = across > TRACK.roadHalfWidth;
       const slide = clamp((Math.max(wheel.slip, i > 1 ? s.driftIntensity * 0.9 : 0) - 0.22) / 0.6, 0, 1);
       const amount = !wheel.grounded ? 0 : onVerge ? clamp((pace - 4) / 26, 0, 1) * (i > 1 ? 1 : 0.6) + slide * 0.4 : slide;
+      if (wheel.grounded && onVerge) this.verge += clamp(pace / 30, 0, 1) / 4;
+      else if (wheel.grounded) this.slide = Math.max(this.slide, slide);
       if (amount <= 0.02) {
         this.due[i] = 0;
         continue;
@@ -140,17 +161,18 @@ export class CarEffects {
     }
   }
 
-  private scrape(s: VehicleState, lateral: number, rx: number, rz: number, detail: number, dt: number, out: ParticleSink): void {
+  /** Returns true while the body rubs along something. */
+  private scrape(s: VehicleState, lateral: number, rx: number, rz: number, detail: number, dt: number, out: ParticleSink): boolean {
     const { p, v, right, forward } = this;
     const atRail = Math.abs(lateral) > AT_RAIL;
     const pace = Math.abs(s.speed);
     if (pace < 5 || !(atRail || s.scraping)) {
       this.sparksDue = 0;
-      return;
+      return false;
     }
     // `impactPoint` only moves on a harder hit, so along a rail work out the touching side instead.
     const side = Math.sign(lateral) * (right.x * rx + right.z * rz < 0 ? -1 : 1); // 1 = the car's right
-    if (!atRail && p.copy(s.impactPoint).sub(s.position).lengthSq() > 9) return;
+    if (!atRail && p.copy(s.impactPoint).sub(s.position).lengthSq() > 9) return true;
     this.sparksDue += 85 * clamp(pace / 40, 0.2, 1) * detail * dt;
     while (this.sparksDue >= 1) {
       this.sparksDue--;
@@ -161,6 +183,7 @@ export class CarEffects {
       const away = -side * (0.6 + Math.random() * 2.2);
       this.spark(x, y, z, v.x * (0.45 + Math.random() * 0.35) + right.x * away + rnd(0.7), rnd(1) + 1.2, v.z * (0.45 + Math.random() * 0.35) + right.z * away + rnd(0.7), out);
     }
+    return true;
   }
 
   private spark(x: number, y: number, z: number, vx: number, vy: number, vz: number, out: ParticleSink): void {
@@ -169,7 +192,8 @@ export class CarEffects {
   }
 
   /** One bang: a hot white-blue core with an orange cloud around it, travelling with the car. */
-  private pop(s: VehicleState, power: number, out: ParticleSink): void {
+  private pop(s: VehicleState, power: number, out: ParticleSink, sounds: CarSounds | null): void {
+    sounds?.pop(power);
     for (const side of SIDES) {
       this.tip(s, side);
       for (let i = 0; i < 5; i++) {

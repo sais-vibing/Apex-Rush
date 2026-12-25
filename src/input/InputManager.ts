@@ -1,7 +1,7 @@
 import { neutralInput, type VehicleInput } from '@/vehicle/types';
 import { GamepadSource } from './GamepadSource';
 
-export type InputAction = 'toggleCamera' | 'reset' | 'pause';
+export type InputAction = 'toggleCamera' | 'reset' | 'pause' | 'mute';
 export type TouchButton = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'nitro';
 
 const HELD = {
@@ -16,7 +16,7 @@ const PRESSED: Record<string, InputAction> = { KeyC: 'toggleCamera', KeyR: 'rese
 const GAME_KEYS = new Set<string>([...Object.values(HELD).flat(), ...Object.keys(PRESSED)]);
 
 const isTextField = (target: EventTarget | null): boolean =>
-  target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+  target instanceof HTMLElement && (target.isContentEditable || target.matches('input:not([type=radio], [type=checkbox], [type=range]), textarea, select'));
 
 /**
  * Turns keyboard, touch and gamepad into one VehicleInput. They blend instead of taking turns: pedals use
@@ -25,6 +25,8 @@ const isTextField = (target: EventTarget | null): boolean =>
 export class InputManager {
   /** Written by TouchControls. */
   readonly touch = new Set<TouchButton>();
+  /** Called when everything held is let go, so the on-screen pads forget their fingers too. */
+  onRelease: () => void = () => {};
   steerRate = 1;
   /** Share of the stick's travel around the centre that is ignored. */
   stickDeadzone = 0.12;
@@ -69,6 +71,10 @@ export class InputManager {
       if (!e.repeat) this.onAction('pause');
       return;
     }
+    if (e.code === 'KeyM' && !isTextField(e.target)) { // in menus too
+      if (!e.repeat) this.onAction('mute');
+      return;
+    }
     if (!this.active || !GAME_KEYS.has(e.code) || isTextField(e.target)) return;
     e.preventDefault(); // Space and arrows would scroll the page
     this.down.add(e.code);
@@ -79,6 +85,7 @@ export class InputManager {
   private release(): void {
     this.down.clear();
     this.touch.clear();
+    this.onRelease();
   }
 
   private held(button: TouchButton): boolean {

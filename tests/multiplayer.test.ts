@@ -153,14 +153,14 @@ describe('settings and profile', () => {
     const store = memory();
     expect(loadSettings(store)).toEqual(DEFAULT_SETTINGS);
     expect(loadProfile(store, () => 0)).toEqual({ name: 'Racer_01', paint: 'crimson' });
-    saveSettings(store, { quality: 'medium', ownNametag: false, showFps: false, steering: 1.3, fov: 70, deadzone: 0.2 });
+    saveSettings(store, { quality: 'medium', ownNametag: false, showFps: false, steering: 1.3, fov: 70, deadzone: 0.2, volume: 0.35, muted: true });
     saveProfile(store, { name: 'Ann', paint: 'emerald' });
-    expect(loadSettings(store)).toEqual({ quality: 'medium', ownNametag: false, showFps: false, steering: 1.3, fov: 70, deadzone: 0.2 });
+    expect(loadSettings(store)).toEqual({ quality: 'medium', ownNametag: false, showFps: false, steering: 1.3, fov: 70, deadzone: 0.2, volume: 0.35, muted: true });
     expect(loadProfile(store)).toEqual({ name: 'Ann', paint: 'emerald' });
   });
   it('repairs bad data and works without storage', () => {
-    const bad = memory({ 'apex-rush.settings': '{"fov":900,"steering":"x","quality":"ultra"}', 'apex-rush.profile': '{{' });
-    expect(loadSettings(bad)).toEqual({ ...DEFAULT_SETTINGS, fov: 80 });
+    const bad = memory({ 'apex-rush.settings': '{"fov":900,"steering":"x","quality":"ultra","volume":-3,"muted":"yes"}', 'apex-rush.profile': '{{' });
+    expect(loadSettings(bad)).toEqual({ ...DEFAULT_SETTINGS, fov: 80, volume: 0 });
     expect(loadProfile(null, () => 0.5).name).toMatch(/^Racer_\d\d$/);
   });
   it('picks quality from the address, then the saved choice, then the device', () => {
@@ -168,6 +168,14 @@ describe('settings and profile', () => {
     expect(pickQuality('', 'medium', true).name).toBe('medium');
     expect(pickQuality('', null, true).name).toBe('low');
     expect(pickQuality('', null, false).name).toBe('high');
+  });
+  it('starts phones on low, and only the fastest on medium', () => {
+    const first = (gpu: string): string => pickQuality('', null, true, () => gpu).name;
+    expect(['ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)', 'Mali-G720-Immortalis MC12', 'Xclipse 940'].map(first)).toEqual(['medium', 'medium', 'medium']);
+    expect(['Apple GPU', 'Adreno (TM) 619', 'Adreno (TM) 710', 'Mali-G68', ''].map(first)).toEqual(['low', 'low', 'low', 'low', 'low']);
+    // A saved choice wins, and then the chip isn't even asked.
+    expect(pickQuality('', 'high', true, () => { throw new Error('asked'); }).name).toBe('high');
+    expect(pickQuality('', null, false, () => { throw new Error('asked'); }).name).toBe('high');
   });
 });
 

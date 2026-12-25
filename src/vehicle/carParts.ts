@@ -1,6 +1,6 @@
 import {
   BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CapsuleGeometry, CircleGeometry, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry, Mesh,
-  MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vector2, type Material,
+  MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vector2, type Material, type Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CAR } from '@/core/config';
@@ -27,6 +27,8 @@ export interface CarPart {
   readonly material: Material | 'paint' | 'tailLight';
   /** Too small to notice in a mirror or a puddle, so those skip it. */
   readonly detail: boolean;
+  /** 'none' casts no shadow, 'only' is nothing but a shadow. Left out: casts like the rest of its group. */
+  readonly shadow?: 'none' | 'only';
 }
 
 export interface CarParts {
@@ -37,12 +39,19 @@ export interface CarParts {
   /** Per wheel (FL, FR, RL, RR): steers but doesn't spin. */
   readonly pivots: readonly (readonly CarPart[])[];
   readonly spinners: readonly (readonly CarPart[])[];
+  /** Middle of the number plate, when it isn't where the built-in car has it. */
+  readonly plate?: Vector3;
 }
 
 let cached: CarParts | null = null;
 
 /** Built once and shared by every car, so a full grid costs little more memory than one. Never dispose these. */
 export const carParts = (): CarParts => (cached ??= build());
+
+/** Every car from now on is made of these instead. Call before the first car exists. */
+export const installCarParts = (parts: CarParts): void => {
+  cached = parts;
+};
 
 /** Joins the meshes in a group into one per material: about 35 draw calls a car instead of 90. */
 const flatten = (group: Group, paint: Material, tailLight: Material, details: ReadonlySet<Material>, occlusion?: typeof bodyOcclusion): CarPart[] => {
@@ -74,7 +83,7 @@ const flatten = (group: Group, paint: Material, tailLight: Material, details: Re
 };
 
 /** Keeps only the vertices the index uses, and texture coordinates only where a texture needs them. */
-const compact = (source: BufferGeometry, index: readonly number[], textured: boolean): BufferGeometry => {
+export const compact = (source: BufferGeometry, index: readonly number[], textured: boolean): BufferGeometry => {
   const remap = new Map<number, number>();
   const next = index.map((i) => {
     let to = remap.get(i);
@@ -84,6 +93,10 @@ const compact = (source: BufferGeometry, index: readonly number[], textured: boo
   const out = new BufferGeometry();
   for (const name of textured ? ['position', 'normal', 'uv'] : ['position', 'normal']) {
     const from = source.getAttribute(name);
+    if (!from) { // a textured material on a mesh that was never unwrapped
+      out.setAttribute(name, new BufferAttribute(new Float32Array(remap.size * 2), 2));
+      continue;
+    }
     const { itemSize } = from;
     const data = new Float32Array(remap.size * itemSize);
     for (const [i, to] of remap) for (let k = 0; k < itemSize; k++) data[to * itemSize + k] = from.getComponent(i, k);
