@@ -1,0 +1,188 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { COUNTDOWN_MS, FINISH_GRACE_MS, packCar, type ServerMessage } from '@/net/protocol';
+import { pickLanAddress } from '../server/lan';
+import { RoomHub, type Peer } from '../server/RoomHub';
+
+class Client implements Peer {
+  readonly messages: ServerMessage[] = [];
+  readonly cars: number[][] = [];
+  slow = false;
+  constructor(readonly hub: RoomHub) {}
+  send(text: string): void {
+    const m = JSON.parse(text);
+    (Array.isArray(m) ? this.cars : this.messages).push(m);
+  }
+  congested(): boolean {
+    return this.slow;
+  }
+  say(message: unknown): this {
+    this.hub.receive(this, JSON.stringify(message), clock);
+    return this;
+  }
+  last<T extends ServerMessage['type']>(type: T): Extract<ServerMessage, { type: T }> {
+    return this.messages.filter((m) => m.type === type).at(-1) as Extract<ServerMessage, { type: T }>;
+  }
+  get room() {
+    const m = this.messages.filter((x) => x.type === 'room' || x.type === 'welcome').at(-1);
+    return (m as Extract<ServerMessage, { type: 'room' }>).room;
+  }
+}
+
+let clock = 0;
+let hub: RoomHub;
+const wait = (ms: number): void => {
+  clock += ms;
+  hub.tick(clock);
+};
+const host = (name = 'Host'): Client => new Client(hub).say({ type: 'create', profile: { name, paint: 'crimson' } });
+const join = (code: string, name = 'Guest'): Client => new Client(hub).say({ type: 'join', code, profile: { name, paint: 'yellow' } });
+const car = packCar({ t: 1, x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, steer: 0, braking: false, nitro: false, ghost: false, lap: 1, progress: 0 });
+
+beforeEach(() => {
+  clock = 10_000;
+  hub = new RoomHub(Math.random);
+});
+
+describe('lobby', () => {
+  it('creates a room that a second player can join by code', () => {
+    const a = host();
+    const code = a.last('welcome').room.code;
+    expect(code).toMatch(/^[A-Z2-9]{5}$/);
+    const b = join(code.toLowerCase());
+    expect(b.last('welcome').id).not.toBe(a.last('welcome').id);
+    expect(a.room.players.map((p) => p.name)).toEqual(['Host', 'Guest']);
+    expect(a.room.hostId).toBe(a.last('welcome').id);
+  });
+
+  it('refuses unknown rooms and a ninth player', () => {
+    expect(join('ZZZZZ').last('error').reason).toBe('not-found');
+    const { code } = host().room;
+    for (let i = 0; i < 7; i++) join(code, `P${i}`);
+    expect(join(code, 'Ninth').last('error').reason).toBe('full');
+  });
+
+  it('keeps names unique within the limit', () => {
+    const a = host('Racer_01');
+    expect(join(a.room.code, 'racer_01').room.players[1]!.name).toBe('racer_01 2');
+    expect(join(a.room.code, 'x'.repeat(16)).room.players[2]!.name).toHaveLength(16);
+    expect(join(a.room.code, 'x'.repeat(16)).room.players[3]!.name).toBe(`${'x'.repeat(14)} 2`);
+  });
+
+  it('lets only the host change laps and start', () => {
+    const a = host();
+    const b = join(a.room.code);
+    b.say({ type: 'laps', laps: 5 }).say({ type: 'start' });
+    expect(a.room).toMatchObject({ laps: 3, phase: 'lobby' });
+    a.say({ type: 'laps', laps: 1 });
+    expect(b.room.laps).toBe(1);
+    b.say({ type: 'ready', ready: true });
+    expect(a.room.players[1]!.ready).toBe(true);
+  });
+
+  it('hands the room to the next player when the host leaves', () => {
+    const a = host();
+    const b = join(a.room.code);
+    hub.disconnect(a, clock);
+    expect(b.room.hostId).toBe(b.last('welcome').id);
+    expect(b.room.players).toHaveLength(1);
+  });
+
+  it('keeps an empty room briefly, so a reload can come back', () => {
+    const a = host();
+    const { code } = a.room;
+    hub.disconnect(a, clock);
+    wait(10_000);
+    const again = join(code);
+    expect(again.room.hostId).toBe(again.last('welcome').id);
+    hub.disconnect(again, clock);
+    wait(31_000);
+    expect(hub.roomCount).toBe(0);
+    expect(join(code).last('error').reason).toBe('not-found');
+  });
+});
+
+describe('race', () => {
+  const start = (guests = 1): Client[] => {
+    const a = host();
+    const all = [a, ...Array.from({ length: guests }, (_, i) => join(a.room.code, `G${i}`))];
+    a.say({ type: 'start' });
+    return all;
+  };
+
+  it('counts everyone down together, then races', () => {
+    const [a, b] = start() as [Client, Client];
+    expect(a.last('countdown')).toEqual(b.last('countdown'));
+    expect(a.last('countdown')).toMatchObject({ ms: COUNTDOWN_MS, laps: 3, grid: [a.last('welcome').id, b.last('welcome').id] });
+    expect(a.room.phase).toBe('countdown');
+    wait(COUNTDOWN_MS);
+    expect(b.room.phase).toBe('racing');
+  });
+
+  it('ranks finishers by time and returns to the lobby when all are in', () => {
+    const [a, b] = start() as [Client, Client];
+    wait(COUNTDOWN_MS);
+    wait(60_000);
+    b.say({ type: 'finish', race: 1, time: 59.9, best: 19 });
+    expect(a.last('results')).toMatchObject({ over: false, rows: [{ name: 'G0', status: 'finished' }, { name: 'Host', status: 'racing' }] });
+    wait(2_000);
+    a.say({ type: 'finish', race: 1, time: 61.8, best: 20 });
+    expect(b.last('results')).toMatchObject({ over: true, rows: [{ name: 'G0', time: 59.9 }, { name: 'Host', time: 61.8 }] });
+    expect(a.room.phase).toBe('lobby');
+  });
+
+  it("uses its own clock when a reported time can't be true", () => {
+    const [a] = start();
+    wait(COUNTDOWN_MS);
+    wait(60_000);
+    a!.say({ type: 'finish', race: 1, time: 3, best: 1 });
+    expect(a!.last('results').rows[0]!.time).toBeCloseTo(60);
+  });
+
+  it('ends for stragglers a while after the winner, and for players who drop out', () => {
+    const [a, b, c] = start(2) as [Client, Client, Client];
+    wait(COUNTDOWN_MS);
+    wait(60_000);
+    a.say({ type: 'finish', race: 1, time: 60, best: 20 });
+    hub.disconnect(b, clock);
+    expect(a.last('results').rows.find((r) => r.name === 'G0')!.status).toBe('dnf');
+    expect(a.last('results').over).toBe(false);
+    wait(FINISH_GRACE_MS);
+    expect(c.last('results')).toMatchObject({ over: true });
+    expect(c.last('results').rows.map((r) => r.status)).toEqual(['finished', 'dnf', 'dnf']);
+  });
+
+  it('relays car packets between racing players only', () => {
+    const [a, b] = start() as [Client, Client];
+    const late = join(a.room.code, 'Late');
+    expect(late.room.players[2]!.racing).toBe(false);
+    a.say(car);
+    late.say(car);
+    expect(b.cars).toEqual([[a.last('welcome').id, ...car]]);
+    expect(a.cars).toHaveLength(0);
+    expect(late.cars).toHaveLength(0);
+    b.slow = true;
+    a.say(car);
+    expect(b.cars).toHaveLength(1);
+    b.say({ type: 'lobby' });
+    b.slow = false;
+    a.say(car);
+    expect(b.cars).toHaveLength(1);
+  });
+
+  it('survives garbage and floods', () => {
+    const [a, b] = start() as [Client, Client];
+    for (const text of ['', '{', 'null', '[]', '{"type":"laps","laps":"3"}', '[1,2]']) hub.receive(a, text, clock);
+    clock += 1000;
+    for (let i = 0; i < 500; i++) a.say(car);
+    expect(b.cars.length).toBeLessThanOrEqual(60);
+  });
+});
+
+it('picks the Wi-Fi address over virtual adapters', () => {
+  const v4 = (name: string, address: string, internal = false) => ({ name, address, internal, family: 'IPv4' });
+  expect(pickLanAddress([
+    v4('Loopback', '127.0.0.1', true), v4('vEthernet (WSL)', '172.20.0.1'), v4('VirtualBox Host-Only', '192.168.56.1'),
+    v4('Ethernet 3', '169.254.8.8'), v4('Wi-Fi', '192.168.1.39'), { name: 'Wi-Fi', address: 'fe80::1', family: 'IPv6', internal: false },
+  ])).toBe('192.168.1.39');
+  expect(pickLanAddress([])).toBeNull();
+});

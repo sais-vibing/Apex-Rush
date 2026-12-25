@@ -1,0 +1,23 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { createApp } from './app.ts';
+
+/**
+ * `node server/index.ts`          rooms only, on 127.0.0.1:5174. Vite proxies /ws and /api here.
+ * `node server/index.ts --serve`  production: the built game, rooms and API on one public port.
+ */
+const serve = process.argv.includes('--serve');
+const dist = join(import.meta.dirname, '..', 'dist');
+if (serve && !existsSync(join(dist, 'index.html'))) {
+  console.error('No build found. Run "npm run build" first, then "npm run start".');
+  process.exit(1);
+}
+const port = Number(process.env.PORT) || (serve ? 3000 : 5174);
+const app = createApp(serve ? { dist } : {});
+app.on('error', (error: NodeJS.ErrnoException) => {
+  console.error(error.code === 'EADDRINUSE' ? `Port ${port} is already in use. Close the other copy of the game and try again.` : error);
+  process.exit(1);
+});
+app.listen(port, serve ? '0.0.0.0' : '127.0.0.1', () => {
+  console.log(serve ? `Apex Rush is running at http://localhost:${port}` : `Room server ready on port ${port}`);
+});
