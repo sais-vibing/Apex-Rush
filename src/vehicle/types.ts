@@ -3,7 +3,7 @@ import { lerp } from '@/core/math';
 
 export interface VehicleInput {
   throttle: number; // 0..1
-  brake: number; // 0..1, reverses once stopped
+  brake: number; // 0..1, backs up once stopped (see `Pedals`)
   steer: number; // -1 left .. +1 right
   handbrake: boolean;
   nitro: boolean;
@@ -41,6 +41,7 @@ export class VehicleState {
   speed = 0;
   /** Smoothed steering, -1..1, +right. */
   steer = 0;
+  /** Power and brakes as the car applies them, not the pedals: brake pedal in reverse gear is `throttle`. */
   throttle = 0;
   brake = 0;
   handbrake = false;

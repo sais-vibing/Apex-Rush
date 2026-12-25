@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inTime } from '@/core/async';
+import { InputManager, type TouchButton } from '@/input/InputManager';
 import { HeldPads, padAt, type Box } from '@/input/pointers';
 
 /** The two pads left and the four on the right, as on a phone held sideways. */
@@ -59,6 +60,40 @@ describe('HeldPads', () => {
     pads.put(2, 'left');
     expect([...pads.all()]).toEqual(['left']);
     expect(pads.put(1, null)).toBe(false); // the late lift changes nothing
+  });
+});
+
+describe('pads and keys', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const setup = () => {
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('HTMLElement', class {});
+    const target = new EventTarget();
+    const input = new InputManager(() => {}, target as Window);
+    input.setActive(true);
+    const key = (type: string, code: string): void => void target.dispatchEvent(Object.assign(new Event(type), { code }));
+    return { input, target, key };
+  };
+
+  it.each([['throttle', 'KeyW'], ['brake', 'KeyS']] as const)('the %s pad does exactly what %s does', (pad: TouchButton, code) => {
+    const { input, key } = setup();
+    key('keydown', code);
+    const byKey = { ...input.sample() };
+    key('keyup', code);
+    expect(input.sample()[pad as 'throttle' | 'brake']).toBe(0);
+    input.touch.add(pad);
+    expect({ ...input.sample() }).toEqual(byKey);
+    expect(byKey[pad as 'throttle' | 'brake']).toBe(1);
+  });
+
+  it('lets go of every pedal when the window loses focus', () => {
+    const { input, target, key } = setup();
+    let told = 0;
+    input.onRelease = () => told++;
+    key('keydown', 'KeyS');
+    input.touch.add('throttle');
+    target.dispatchEvent(new Event('blur'));
+    expect([input.sample().throttle, input.sample().brake, told]).toEqual([0, 0, 1]);
   });
 });
 

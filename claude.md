@@ -53,7 +53,7 @@ src/
             RemoteCars.ts    opponents        invite.ts          link, LAN address, copy
   vehicle/  types.ts         VehicleInput, VehicleState, IVehicleController  <- physics seam
             JoltVehicleController.ts   the player's car on Jolt, plus arcade assists
-            handling.ts      every tuning number and the pure handling functions
+            handling.ts      every tuning number, the pure handling functions, and `Pedals`
             MockVehicleController.ts   stand-in: shown while the WASM loads, `?physics=mock`, load failure
             carBody.ts       lofted body      carParts.ts  shared geometry, merged per material
             CarModel.ts      one car: paint, number plate, lights      paints.ts
@@ -63,7 +63,7 @@ src/
             colliders.ts     road, verge, rail, terrain shapes  carHull.ts  convex body
             Traffic.ts       other cars as kinematic bodies, ghosting
             glbCar.ts        optional Blender car -> the same CarParts (docs/blender-export.md)
-  audio/    AudioEngine.ts   context, unlock, mute, mix, sleep   CarVoice.ts  engine, tyres, wind, nitro of the player
+  audio/    AudioEngine.ts   context, unlock, mute, mix  CarVoice.ts  engine, tyres, wind, nitro of the player
             Rivals.ts        3 closest cars, panned          Shots.ts  8 channels for one-shot sounds
             RaceCues.ts      beeps, lap chime, finish        mix.ts  telemetry -> levels, pure
             synth.ts         waves and baked shots, pure     nodes.ts  Glide and small helpers
@@ -132,7 +132,10 @@ Rules:
 - Change parameters only through `Glide`: it skips unchanged and non-finite values. Never set `.value` per frame.
 - Mapping numbers belong in `mix.ts`, waveforms in `synth.ts`. Both are pure and tested.
 - `CarEffects` finds the triggers (hit, pop, shift, slide, verge, scrape) once, for particles and sound together. A drop in `impactCount` is a reset, never a hit.
-- The context sleeps 0.7 s after silence (menu, muted, volume 0, hidden page) and wakes in `sync()`. The gesture listeners stay for good, because iOS can interrupt the sound at any time. In the lobby it stays awake, so the countdown is heard.
+- **Never suspend the context while the page is visible.** Phones may refuse `resume()` outside a touch, and races start from a server message. Menu, mute and volume 0 turn the master gain to 0 instead. Only a hidden page suspends.
+- Test for `state !== 'running'`, never for `'suspended'`: iOS also has `'interrupted'`. Every touch, click and key asks again while it isn't running, so the listeners stay for good.
+- `audioSession.type = 'playback'` is set before the context is made (Safari only), or the iPhone's ringer switch mutes the game.
+- `AudioEngine.blocked` drives the pulsing speaker icon. The tap that unlocks the sound must not also toggle mute.
 
 ## API contracts
 
@@ -171,6 +174,7 @@ interface ITraffic { move(id, pose, ghost, dt): void; remove(id): void }   // be
 - **Remote cars** are kinematic, so they push but can't be pushed. Each client simulates only its own car. One step can change the car's speed by at most 14 m/s through contact, with limits on lift, tumble and spin.
 - **Ghosting** (`GHOST_SECONDS` = 2, rooms only): after R and at the start of the countdown. It lasts until the cars are apart.
 - **Recovery:** `lost` is set at once when the car is past a rail, under the road or above 6 m, and after 0.9 s on its roof or side. `Game.render` then puts it back on the road.
+- **Forward, brake, reverse** is one state machine for both controllers, `Pedals` in `handling.ts`. Only `pedals.power` may reach an engine, never `input.throttle`: Jolt pushes in the direction of the gear, so gas in reverse gear speeds the car up backwards. After braking to a stop, reverse waits 0.15 s. `VehicleState.throttle` and `.brake` are what the car applies, not the pedals.
 - **Assists** (all in `handling.ts`): traction cap, speed-sensitive steering, counter-steer (0.8 keys, 0.45 stick), yaw control with grip, a drift-angle target in slides, part of the roll moment cancelled instead of anti-roll bars. Gears are shifted by road speed, because Jolt's automatic hangs on the limiter.
 - **Measured:** 0-60 mph 3.0 s, 0-100 mph 5.6 s, top 93 m/s (106 is the nitro limit), 60 to 0 m/s in 4.0 s, cornering 14.5 to 22 m/s2, roll about 2 degrees.
 - The circuit is flat: no camber or elevation. Colliders follow `surface.ts`, so both would arrive there together with the meshes.
@@ -221,6 +225,7 @@ All complete.
 - **Phase 4, visuals:** the 12 techniques above, pooled particles, live mirrors, puddles, gantry, flags, spectators, name tags that stack instead of overlapping (hidden when pushed more than 7 rows up), three quality tiers that switch live.
 
 - **Phase 5, ship:** procedural sound with mute and volume, phone defaults and multi-touch by pointer id, toast and stand-in physics when the WASM fails, reload prompt when the graphics context is lost, stale players removed, optional GLB car, gzip, caching, health check, https links, Dockerfile, guides.
+- **Phase 5.1, playtest fixes:** gas always ends reverse (`Pedals`), sound stays open on phones once a touch has allowed it, ringer switch overridden on iOS 17 and later.
 
 ## Backlog
 

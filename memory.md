@@ -1,7 +1,17 @@
 # Active State
 
-**Phase 5: sound, phones, optional GLB car, production. COMPLETE, not committed.** Updated 2026-12-25. Next: real phones, then a public deployment.
-**Git:** own repository in this folder, branch `main`, remote https://github.com/sais-vibing/Apex-Rush (public). The last commit is Phase 4 (829b093). All of Phase 5 is uncommitted. The author is set for this repository only, to GitHub's noreply address: keep it, so no private email is published. The home folder above is a separate, empty repository: always run git from inside this folder.
+**Phase 5.1: two bugs from the user's playtest on PC and a real phone, fixed and committed, not pushed.** Updated 2026-12-25. Next: the user checks the sound on the phone again.
+**Git:** own repository in this folder, branch `main`, remote https://github.com/sais-vibing/Apex-Rush (public). Phase 5 is 7d2e9f6, pushed. Phase 5.1 is the commit after it. Keep the noreply author address set for this repository, so no private email is published. The home folder above is a separate, empty repository: always run git from inside this folder.
+
+## Phase 5.1
+
+- **Gas drove backwards:** the gearbox stayed in reverse while the car rolled back, and Jolt pushes in the direction of the gear. Fixed with `Pedals` (`handling.ts`), used by both controllers.
+- **No sound on the phone:** the context was suspended in the menu and resumed by a server message, outside a touch. Now it stays running, the ringer switch is overridden on iOS 17 and later, `'interrupted'` is handled, and the speaker icon pulses when a tap is needed. **The real cause on the user's phone is not confirmed.** On the same emulated phone the Phase 5 build had sound too, so the ringer switch is the main suspect. Ask for model, OS version and browser if it is still silent.
+- **Stuck pedals:** when the last finger leaves the glass, every pad is let go, even if iOS lost an event.
+- Tests: `npm test` 202/202 (16 files), typecheck and build clean. The new direction tests failed on the old code.
+- Headless Edge, production bundle, Jolt and stand-in, keys and touch: brake to -11 m/s, then gas gives -11, 0, +16 (Jolt) and +19 (stand-in) with no step more than 0.04 m/s backwards. From speed the brake stops the car first, then reverses.
+- Emulated phone where every context starts suspended and `resume()` works only inside `touchend` or `click`: running in lobby, countdown and race. Taken away in a race, it came back with one tap on the icon (without muting) and with one press of Gas. 57 nodes throughout, no console messages. Four-finger touch and HUD overlaps checked again.
+- NOT tested: the fix on a real phone, Safari, FPS after this change.
 
 ## FPS (Intel Arc 140T, headless Edge, one run each)
 
@@ -21,16 +31,16 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 - The production figures come from the same bundle with only `window.__game` added.
 - Average on medium was 103 and on low 118 in Phase 4. Not measured again.
 
-## Tested this sprint
+## Tested in Phase 5
 
 - `npm run typecheck` clean, `npm test` 177/177 (16 files), `npm run build` clean (one harmless notice: `node:module` externalized, from Jolt's Node branch).
 - **Leaks:** five 8-car races with exit to menu, on dev and production: geometries (155), textures (50), programs (48), physics bodies (5), WASM memory, DOM nodes and audio (1 context, 57 nodes) the same after every one.
-- **Sound (Edge, dev and production):** no context before the first tap, no console messages, asleep in the menu and when muted, M key, HUD icon, switch and slider work and are remembered. Recorded peaks 0.80 at most, about -13 dB while driving. Checked by levels and spectrogram, not by ear.
+- **Sound (Edge, dev and production):** no context before the first tap, no console messages, M key, HUD icon, switch and slider work and are remembered. Recorded peaks 0.80 at most, about -13 dB while driving. Checked by levels and spectrogram, not by ear.
 - **Phones (Edge emulation, dev and production, 390x844, 844x390, 360x640, 667x375):** low by default, four fingers at once, slide from left to right, no scrolling or zooming, no overlapping HUD parts.
 - **Failures:** blocked WASM shows the toast and the car drives on the stand-in. Lost graphics context shows "Tap to reload". A frozen player was removed after 12.7 s and could rejoin.
 - **Production server:** run from exactly the files the Dockerfile copies. Health, caching, ETag, gzip (first visit 1.28 MB instead of 4.06), https redirect, no LAN address through a proxy, malformed requests and messages.
 - **GLB:** a plain Blender export and a meshopt-packed one, both test models, fed in by the test browser. Nothing was put in `public/`.
-- **Bug found and fixed:** a WebSocket request for `//` ended the whole server. The last commit (829b093) still has it.
+- **Bug found and fixed:** a WebSocket request for `//` ended the whole server. 829b093 still has it, 7d2e9f6 doesn't.
 - **NOT tested:** real iPhone or Android, Safari, Firefox, a real cloudflared tunnel or cloud host, `docker build` (Docker wasn't running), Node 22 itself (this PC has 26), real `gltfpack` output, a gamepad, listening by ear.
 
 ## Known issues
@@ -48,7 +58,7 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 - Switching to another tab or app for more than 12 s during a race removes the player from it (locked phones look the same to the server). They can rejoin and wait in the lobby.
 - Rivals' engine sound is worked out from speed, because rpm isn't sent.
 - The stand-in physics has no contact between cars.
-- An iPhone's silent switch mutes the game.
+- Before iOS 17 an iPhone's silent switch mutes the game. From iOS 17 on the game plays anyway and stops music from other apps, also while muted in the game.
 - Tyre smoke and the exhaust pops of other players are worked out from their movement, because throttle and slip aren't sent.
 
 ## Gotchas
@@ -72,8 +82,8 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 
 ## Next 3 steps
 
-1. Commit and push Phase 5 (the user decides). It contains the server crash fix.
-2. Test on real phones over Wi-Fi: speed on low, sound after the first tap, touch, locking the screen.
+1. The user tests 5.1 on the phone: sound in countdown and race, ringer switch on and off, after a locked screen. Then push (the user decides).
+2. Speed on low and touch on real phones.
 3. First deployment with the Dockerfile, one instance, health check `/api/health`.
 
 ## Files (lines)
@@ -86,7 +96,7 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `index.html` | 26 |
 | `Dockerfile` | 22 |
 | `.dockerignore` | 9 |
-| `docs/play-with-friends.md` | 73 |
+| `docs/play-with-friends.md` | 74 |
 | `docs/blender-export.md` | 64 |
 | `server/Room.ts` | 200 |
 | `server/RoomHub.ts` | 127 |
@@ -95,7 +105,7 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `server/lan.ts` | 20 |
 | `server/origin.ts` | 32 |
 | `server/tsconfig.json` | 9 |
-| `src/audio/AudioEngine.ts` | 252 |
+| `src/audio/AudioEngine.ts` | 293 |
 | `src/audio/CarVoice.ts` | 133 |
 | `src/audio/RaceCues.ts` | 28 |
 | `src/audio/Rivals.ts` | 128 |
@@ -105,7 +115,7 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `src/audio/synth.ts` | 119 |
 | `src/build.d.ts` | 2 |
 | `src/camera/CameraDirector.ts` | 185 |
-| `src/core/Game.ts` | 559 |
+| `src/core/Game.ts` | 561 |
 | `src/core/Loop.ts` | 58 |
 | `src/core/async.ts` | 6 |
 | `src/core/config.ts` | 111 |
@@ -116,7 +126,7 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `src/fx/Particles.ts` | 263 |
 | `src/input/GamepadSource.ts` | 52 |
 | `src/input/InputManager.ts` | 112 |
-| `src/input/TouchControls.ts` | 84 |
+| `src/input/TouchControls.ts` | 91 |
 | `src/input/pointers.ts` | 50 |
 | `src/main.ts` | 81 |
 | `src/net/RemoteCars.ts` | 151 |
@@ -141,27 +151,27 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `src/render/offscreen.ts` | 25 |
 | `src/render/shaders.ts` | 202 |
 | `src/render/shadowVariants.ts` | 30 |
-| `src/ui/Hud.ts` | 198 |
+| `src/ui/Hud.ts` | 210 |
 | `src/ui/Menus.ts` | 412 |
 | `src/ui/Nametags.ts` | 131 |
 | `src/ui/Toasts.ts` | 13 |
 | `src/ui/dom.ts` | 17 |
 | `src/ui/format.ts` | 8 |
-| `src/ui/hud.css` | 184 |
+| `src/ui/hud.css` | 186 |
 | `src/ui/menus.css` | 154 |
 | `src/ui/stacking.ts` | 34 |
 | `src/vehicle/CarModel.ts` | 210 |
 | `src/vehicle/Cockpit.ts` | 350 |
 | `src/vehicle/GlyphReadout.ts` | 51 |
-| `src/vehicle/JoltVehicleController.ts` | 484 |
-| `src/vehicle/MockVehicleController.ts` | 181 |
+| `src/vehicle/JoltVehicleController.ts` | 487 |
+| `src/vehicle/MockVehicleController.ts` | 185 |
 | `src/vehicle/carBody.ts` | 155 |
 | `src/vehicle/carParts.ts` | 222 |
 | `src/vehicle/glbCar.ts` | 127 |
-| `src/vehicle/handling.ts` | 106 |
+| `src/vehicle/handling.ts` | 163 |
 | `src/vehicle/occlusion.ts` | 50 |
 | `src/vehicle/paints.ts` | 25 |
-| `src/vehicle/types.ts` | 144 |
+| `src/vehicle/types.ts` | 145 |
 | `src/world/LapTimer.ts` | 49 |
 | `src/world/LightShafts.ts` | 96 |
 | `src/world/Puddles.ts` | 250 |
@@ -177,22 +187,22 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `src/world/sun.ts` | 8 |
 | `src/world/surface.ts` | 62 |
 | `src/world/textures.ts` | 287 |
-| `tests/audio.test.ts` | 414 |
+| `tests/audio.test.ts` | 524 |
 | `tests/carBody.test.ts` | 19 |
 | `tests/effects.test.ts` | 205 |
 | `tests/gamepad.test.ts` | 54 |
 | `tests/glb.test.ts` | 112 |
 | `tests/governor.test.ts` | 46 |
 | `tests/helpers.ts` | 44 |
-| `tests/jolt.test.ts` | 303 |
+| `tests/jolt.test.ts` | 344 |
 | `tests/lap.test.ts` | 35 |
 | `tests/multiplayer.test.ts` | 196 |
 | `tests/protocol.test.ts` | 47 |
 | `tests/room.test.ts` | 236 |
 | `tests/server.test.ts` | 194 |
-| `tests/touch.test.ts` | 71 |
-| `tests/vehicle.test.ts` | 83 |
+| `tests/touch.test.ts` | 106 |
+| `tests/vehicle.test.ts` | 171 |
 | `tests/views.test.ts` | 188 |
 | `tests/world.test.ts` | 93 |
 
-Totals: src 9605, server 568, tests 2340.
+Totals: src 9734, server 568, tests 2614.

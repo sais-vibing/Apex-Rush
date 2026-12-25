@@ -9,7 +9,7 @@ import { Traffic } from '@/physics/Traffic';
 import { surfaceHeight } from '@/world/surface';
 import type { TerrainField } from '@/world/TerrainField';
 import type { TrackPath } from '@/world/TrackPath';
-import { counterSteer, driftIntensity, gearRatios, HANDLING as H, nextNitro, nextRearGrip, steerAngle, wantedYawRate } from './handling';
+import { counterSteer, driftIntensity, gearRatios, HANDLING as H, nextNitro, nextRearGrip, Pedals, steerAngle, wantedYawRate } from './handling';
 import { VehicleState, type IVehicleController, type VehicleInput } from './types';
 
 /** Hits above this closing speed count as a new impact, m/s. */
@@ -44,6 +44,7 @@ export class JoltVehicleController implements IVehicleController {
   private readonly before = new Vector3();
   private readonly spinBefore = new Vector3();
   private readonly delta = new Vector3();
+  private readonly pedals = new Pedals();
   private steering = 0;
   private rearGrip = 1;
   private course = 0;
@@ -104,6 +105,7 @@ export class JoltVehicleController implements IVehicleController {
       w.SetSteerAngle(0);
     }
     this.steering = this.lostTime = this.shiftTime = this.courseRate = this.lean = this.railTime = 0;
+    this.pedals.reset();
     this.course = yaw;
     this.rearGrip = this.gear = 1;
     this.pathIndex = -1;
@@ -151,25 +153,26 @@ export class JoltVehicleController implements IVehicleController {
 
   private drive(input: Readonly<VehicleInput>, dt: number): void {
     const s = this.state;
-    const { body } = this;
+    const { body, pedals } = this;
     const v = s.speed;
     const pace = Math.abs(v);
     this.axes();
 
     // Throttle, brake and reverse.
-    const reversing = input.brake > 0 && input.throttle === 0 && v < 0.5;
-    s.nitroActive = input.nitro && s.nitro > 0.01 && input.throttle > 0 && v > 3;
+    pedals.update(v, input.throttle, input.brake, dt);
+    const { power } = pedals;
+    s.nitroActive = input.nitro && s.nitro > 0.01 && power > 0 && v > 3;
     s.nitro = nextNitro(s.nitro, s.nitroActive, input.nitro, dt);
-    s.throttle = input.throttle;
-    s.brake = reversing ? 0 : input.brake;
+    s.throttle = power;
+    s.brake = pedals.brake;
     s.handbrake = input.handbrake;
-    this.shift(v, reversing, input.throttle > 0 || reversing, dt);
+    this.shift(v, pedals.reverse, power > 0, dt);
     const ratio = Math.abs(this.controller.GetTransmission().GetCurrentRatio());
     const push = (this.controller.GetEngine().mMaxTorque * ratio) / CAR.wheelRadiusRear;
     const traction = push > 0 ? Math.min(1, (H.mass * H.maxDriveAccel) / push) : 1;
-    let forward = input.throttle * traction * (this.shiftTime > 0 ? 0.3 : 1);
-    if (reversing) forward = v > -H.reverseSpeed ? -input.brake * 0.45 : 0;
-    const parked = input.throttle === 0 && !reversing && pace < 0.6; // or the car creeps on the grid
+    let forward = power * traction * (this.shiftTime > 0 ? 0.3 : 1);
+    if (pedals.reverse) forward = v > -H.reverseSpeed ? -power * 0.45 : 0;
+    const parked = power === 0 && pace < 0.6; // or the car creeps on the grid
 
     // Steering.
     const rate = input.analog ? 14 : input.steer === 0 ? 9 : 5.5 - 1.8 * clamp(v / 80, 0, 1);
@@ -183,7 +186,7 @@ export class JoltVehicleController implements IVehicleController {
     this.rearGrip = nextRearGrip(this.rearGrip, input.handbrake && pace > 4, holding, dt);
 
     // Body forces: drag, downforce, nitro.
-    const along = (s.nitroActive ? H.nitroAccel * Math.max(0, 1 - v / H.nitroTopSpeed) : 0) - H.dragPerMass * v * pace - (pace > 0.6 ? Math.sign(v) * H.rollingDecel * (input.throttle > 0 ? 0.1 : 1) : 0);
+    const along = (s.nitroActive ? H.nitroAccel * Math.max(0, 1 - v / H.nitroTopSpeed) : 0) - H.dragPerMass * v * pace - (pace > 0.6 ? Math.sign(v) * H.rollingDecel * (power > 0 && !pedals.reverse ? 0.1 : 1) : 0);
     const scrub = this.railTime > 0.1 ? -Math.sign(v) * Math.min(H.railScrub * pace, pace / dt) : 0;
     const press = s.groundedWheels > 1 ? H.downforceAt80 * H.gravity * (v / 80) ** 2 : 0;
     this.v.Set(
@@ -196,11 +199,11 @@ export class JoltVehicleController implements IVehicleController {
   }
 
   /** Shifts by road speed. Jolt's own automatic waits for the wheels to stop slipping, which hangs on the limiter at launch. */
-  private shift(v: number, reversing: boolean, driving: boolean, dt: number): void {
+  private shift(v: number, reverse: boolean, driving: boolean, dt: number): void {
     const tops = CAR.gearTopSpeed;
     const pace = Math.abs(v);
     let next = this.gear;
-    if (reversing || (v < -0.5 && next === -1)) next = -1;
+    if (reverse) next = -1;
     else if (next < 1) next = 1;
     else if (pace > tops[next - 1]! * 0.97 && next < CAR.gears) next++;
     else if (next > 1 && pace < tops[next - 2]! * 0.72) next--;

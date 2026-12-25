@@ -101,6 +101,8 @@ html, body {
 .icon.mute path:first-child { fill: currentColor; }
 .icon.mute[aria-pressed='false'] .off, .icon.mute[aria-pressed='true'] .on { display: none; }
 .icon.mute[aria-pressed='true'] { color: var(--hot); }
+.icon.mute[data-blocked='true'] { color: var(--boost); animation: tap-me 1.2s ease-in-out infinite; }
+@keyframes tap-me { 50% { opacity: 0.45; } }
 .icon:active { background: rgb(255 255 255 / 0.3); }
 .invite { display: none; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; font: 500 19px/1.15 'Barlow Condensed', sans-serif; text-align: left; }
 .invite small { display: block; font-size: 16px; color: var(--dim); }
@@ -181,4 +183,4 @@ html, body {
   .position { flex-basis: 100%; justify-content: flex-end; margin-right: 0; }
 }
 @media (max-width: 760px), (pointer: coarse) { .keys { display: none; } }
-@media (prefers-reduced-motion: reduce) { #boot { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #boot { transition: none; } .icon.mute[data-blocked='true'] { animation: none; } }

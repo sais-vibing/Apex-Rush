@@ -68,6 +68,7 @@ The server sends visitors of a public address from http to https. If your proxy 
 ## On phones
 
 - Turn the phone sideways.
-- Sound starts with the first tap. On an iPhone, the silent switch mutes it.
+- Sound starts with the first tap. If the speaker icon pulses blue during a race, tap anywhere once.
+- On an iPhone with iOS 17 or later the game plays even with the silent switch on, and music from other apps stops. On older ones, turn the switch off.
 - Keep the game open during a race. A player who sends nothing for about 12 seconds, for example with a locked phone, leaves the race.
 - If it stutters, choose **Low** under Settings.

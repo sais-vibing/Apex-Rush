@@ -5,6 +5,8 @@ import { HeldPads, padAt, type Box } from './pointers';
 interface Pad {
   id: string;
   label: string;
+  /** For screen readers, when the label doesn't say it all. */
+  hint?: string;
   /** What the pad holds down. Nitro also holds the throttle, since one thumb can't press both. */
   presses: readonly TouchButton[];
   icon?: string;
@@ -17,7 +19,7 @@ const STEER: readonly Pad[] = [
 const PEDALS: readonly Pad[] = [
   { id: 'drift', label: 'Drift', presses: ['handbrake'] },
   { id: 'nitro', label: 'Nitro', presses: ['nitro', 'throttle'] },
-  { id: 'brake', label: 'Brake', presses: ['brake'] },
+  { id: 'brake', label: 'Brake', hint: 'Brake, then reverse', presses: ['brake'] },
   { id: 'gas', label: 'Gas', presses: ['throttle'] },
 ];
 
@@ -31,6 +33,11 @@ export class TouchControls {
 
   constructor(root: HTMLElement, private readonly held: Set<TouchButton>) {
     root.append(this.cluster('steer', STEER), this.cluster('pedals', PEDALS));
+    // iOS can lose the end of one finger when a system gesture steps in. With no finger left on the glass, nothing is held.
+    const last = (e: TouchEvent): void => {
+      if (e.touches.length === 0) this.release();
+    };
+    for (const type of ['touchend', 'touchcancel'] as const) window.addEventListener(type, last, { capture: true, passive: true });
   }
 
   /** Lets go of everything, for when the lift of a finger can't be seen: a phone call, a hidden page, the pause menu. */
@@ -41,7 +48,7 @@ export class TouchControls {
 
   private cluster(name: string, pads: readonly Pad[]): HTMLElement {
     const buttons = pads.map((pad) => {
-      const el = h('div', { class: `pad pad-${pad.id}`, 'aria-label': pad.label, role: 'button' });
+      const el = h('div', { class: `pad pad-${pad.id}`, 'aria-label': pad.hint ?? pad.label, role: 'button' });
       if (pad.icon) el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${pad.icon}"/></svg>`;
       else el.textContent = pad.label;
       this.buttons.push({ pad, el });

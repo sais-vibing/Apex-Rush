@@ -50,6 +50,7 @@ class FakeContext {
   createPeriodicWave = () => ({});
   createOscillator = () => this.node({ frequency: new Param(), detune: new Param(), setPeriodicWave() {} });
   createDynamicsCompressor = () => this.node({ threshold: new Param(), knee: new Param(), ratio: new Param(), attack: new Param(), release: new Param() });
+  sampleRate = 48_000;
   createBuffer = () => ({ copyToChannel() {} });
   createBufferSource() {
     const s = this.node({ playbackRate: new Param(), stopped: false, onended: null, loop: false });
@@ -82,8 +83,8 @@ const world = (over: Partial<Hearing> = {}): Hearing => {
 const run = (h: Hearing, seconds: number): void => {
   for (let i = 0; i < seconds * 60; i++) engine.update(h, DT);
 };
-/** One-off sounds started so far. The first source is the noise loop. */
-const shots = () => ctx.shots.slice(1);
+/** One-off sounds started so far. The first two sources are the noise loop and the silent sample of the unlock. */
+const shots = () => ctx.shots.slice(2);
 
 beforeEach(() => {
   created = 0;
@@ -153,48 +154,48 @@ describe('AudioEngine life cycle', () => {
     expect(ctx.state).toBe('running');
   });
 
-  it('fades out on exit to the menu, then sleeps, and starts again with the next race', () => {
+  it('turns down in the menu but keeps running, so the next race needs no tap', () => {
     tap();
     run(world(), 1);
-    const worldGain = ctx.gains[1]!.gain; // master, world, cues
-    expect(worldGain.value).toBe(1);
+    const [master, worldGain] = [ctx.gains[0]!.gain, ctx.gains[1]!.gain];
+    expect([master.value, worldGain.value]).toEqual([1, 1]);
     engine.pop(1);
     run(world({ world: 0, menu: true }), 0.1);
-    expect([worldGain.value, ctx.state]).toEqual([0, 'running']); // time for the fade
-    run(world({ world: 0, menu: true }), 1);
-    expect(ctx.state).toBe('suspended');
-    expect(engine.report.shots).toBe(0);
+    expect([master.value, worldGain.value, engine.report.shots]).toEqual([0, 0, 1]); // still fading
+    run(world({ world: 0, menu: true }), 30);
+    expect([ctx.state, engine.report.shots]).toEqual(['running', 0]);
+    ctx.resume = () => Promise.reject(new Error('needs a tap')) as never; // a race started by the server, not by a finger
+    run(world({ world: 0 }), 5); // lobby
     run(world(), 0.1);
-    expect([worldGain.value, ctx.state]).toEqual([1, 'running']);
+    expect([master.value, worldGain.value, ctx.state]).toEqual([1, 1, 'running']);
   });
 
-  it('plays a start beep that came while it was still waking up', () => {
+  it('plays a start beep that came while the sound was still held back', () => {
     tap();
-    run(world({ world: 0, menu: true }), 1);
-    const { resume } = ctx;
-    ctx.resume = () => Promise.resolve();
+    ctx.state = 'suspended';
     engine.update(world(), DT);
     engine.cue('count');
     expect(shots()).toHaveLength(0);
-    resume();
+    ctx.resume();
     engine.update(world(), DT);
     expect(shots()).toHaveLength(1);
   });
 
-  it('mutes, sleeps while muted, and follows the volume', () => {
+  it('mutes by turning down, plays nothing meanwhile, and follows the volume', () => {
     tap();
     const master = ctx.gains[0]!.gain;
+    engine.update(world(), DT);
     engine.setVolume(0.5, false);
     expect(master.value).toBeCloseTo(0.25);
     engine.setVolume(0.5, true);
     expect(master.value).toBe(0);
-    run(world(), 1);
+    run(world(), 5);
     engine.hit(9000);
     engine.cue('go');
-    expect(ctx.state).toBe('suspended');
+    expect(ctx.state).toBe('running');
     expect(shots()).toHaveLength(0);
     engine.setVolume(0.5, false);
-    expect([master.value, ctx.state]).toEqual([0.25, 'running']);
+    expect(master.value).toBe(0.25);
   });
 
   it('closes for good', () => {
@@ -203,6 +204,115 @@ describe('AudioEngine life cycle', () => {
     expect(ctx.state).toBe('closed');
     tap();
     expect(created).toBe(1);
+  });
+});
+
+describe('sound on a phone', () => {
+  /** Like iOS: the sound starts only inside an event the phone accepts. */
+  const locked = (accepts: readonly string[]): string[] => {
+    const tried: string[] = [];
+    const { resume } = ctx;
+    ctx.state = 'suspended';
+    ctx.resume = () => {
+      tried.push(event);
+      return accepts.includes(event) ? resume() : Promise.reject(new Error('not allowed')) as never;
+    };
+    return tried;
+  };
+  let event = '';
+  const fire = (type: string): void => {
+    event = type;
+    window.dispatchEvent(new Event(type));
+    event = '';
+  };
+
+  it.each(['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click', 'keydown'])('opens inside %s', (type) => {
+    locked([type]);
+    fire(type);
+    expect([created, engine.state]).toEqual([1, 'running']);
+  });
+
+  it('keeps asking with every touch until the phone agrees, also when a finger lands on a pedal', () => {
+    const tried = locked(['touchend']);
+    for (const type of ['touchstart', 'pointerdown', 'pointerup']) fire(type);
+    expect([created, engine.state]).toEqual([1, 'suspended']);
+    const nudges = ctx.shots.length;
+    fire('touchend');
+    expect(ctx.shots.length).toBe(nudges + 1); // the silent sample has to play inside the touch that counts
+    expect(engine.state).toBe('running');
+    const { length } = tried;
+    fire('touchstart');
+    expect(tried).toHaveLength(length); // running: nothing left to ask
+  });
+
+  it('counts "interrupted" as not running, and recovers on return to the page or the next touch', () => {
+    fire('touchend');
+    run(world(), 1);
+    const call = (): void => {
+      ctx.state = 'interrupted' as AudioContextState;
+    };
+    call();
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(engine.state).toBe('running');
+    call();
+    fire('touchstart');
+    expect(engine.state).toBe('running');
+  });
+
+  it('asks for a tap only while a race should be heard and is not', () => {
+    const shown = (over: Partial<Hearing> = {}): boolean => {
+      run(world(over), 1);
+      return engine.blocked;
+    };
+    expect(shown({ world: 0, menu: true })).toBe(false);
+    expect(shown({ world: 0 })).toBe(false); // lobby
+    expect(shown()).toBe(true); // no tap yet at all
+    engine.setVolume(1, true);
+    expect(shown()).toBe(false);
+    engine.setVolume(1, false);
+    locked(['touchend']);
+    fire('touchstart');
+    expect(shown()).toBe(true);
+    fire('touchend');
+    engine.update(world(), DT);
+    expect(engine.blocked).toBe(false);
+    ctx.state = 'suspended';
+    engine.update(world(), DT);
+    expect(engine.blocked).toBe(false); // the moment it takes to wake up is no reason to alarm anyone
+  });
+
+  it('asks to play like a video, so the ringer switch does not silence it, before the context exists', () => {
+    const audioSession = { type: 'auto' };
+    vi.stubGlobal('navigator', { audioSession });
+    let atCreation = '';
+    const e = new AudioEngine(() => {
+      atCreation = audioSession.type;
+      return new FakeContext() as unknown as AudioContext;
+    });
+    expect(audioSession.type).toBe('auto'); // nothing before the first tap
+    tap();
+    expect(atCreation).toBe('playback');
+    e.dispose();
+  });
+
+  it('starts without an audio session, and with one that refuses', () => {
+    vi.stubGlobal('navigator', { audioSession: Object.defineProperty({}, 'type', { set() { throw new Error('denied'); } }) });
+    expect(tap).not.toThrow();
+    expect(engine.state).toBe('running');
+  });
+
+  it('adds no nodes over a hundred interruptions, mutes and races', () => {
+    fire('touchend');
+    run(world(), 0.1);
+    const before = [ctx.made, created];
+    for (let i = 0; i < 100; i++) {
+      ctx.state = 'interrupted' as AudioContextState;
+      for (const type of ['touchstart', 'pointerdown', 'pointerup', 'touchend', 'click']) fire(type);
+      engine.setVolume(1, i % 2 === 0);
+      run(world({ world: 0, menu: true }), 0.1);
+      run(world(), 0.1);
+    }
+    expect([ctx.made, created]).toEqual(before);
   });
 });
 

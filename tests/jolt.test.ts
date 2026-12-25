@@ -96,6 +96,47 @@ describe('handling', () => {
     expect(s.gear).toBe(-1);
   });
 
+  it('gas while rolling backwards brakes to a stop and then drives forward', () => {
+    drive(car, { brake: 1 }, 6);
+    expect(s.speed).toBeLessThan(-9.5);
+    expect(s.gear).toBe(-1);
+    let last = s.speed;
+    drive(car, { throttle: 1 }, 3, () => {
+      expect(s.speed).toBeGreaterThan(last - 0.02);
+      if (last < -0.6) expect([s.throttle, s.brake]).toEqual([0, 1]); // brakes and brake lights, no power
+      last = s.speed;
+    });
+    expect(s.speed).toBeGreaterThan(5);
+    expect(s.gear).toBeGreaterThan(0);
+  });
+
+  it('brake at speed only brakes, and reverses after a short hold at standstill', () => {
+    drive(car, { throttle: 1 }, 2.6);
+    expect(s.speed).toBeGreaterThan(20);
+    let stood = 0;
+    let last = s.speed;
+    drive(car, { brake: 1 }, 6, () => {
+      if (s.speed > 0.5) {
+        expect(s.speed).toBeLessThan(last);
+        expect(s.gear).not.toBe(-1);
+        expect(s.brake).toBe(1);
+      } else if (s.brake === 1) stood += FIXED_DT;
+      last = s.speed;
+    });
+    expect(stood).toBeGreaterThan(0.12);
+    expect(stood).toBeLessThan(0.3);
+    expect(s.speed).toBeLessThan(-5);
+    expect(s.gear).toBe(-1);
+  });
+
+  it('a tap on the brake that stops the car leaves it standing', () => {
+    drive(car, { throttle: 1 }, 1);
+    for (let i = 0; i < 300 && s.speed > 0.3; i++) drive(car, { brake: 1 }, FIXED_DT);
+    drive(car, { brake: 1 }, 0.08);
+    drive(car, {}, 1);
+    expect(Math.abs(s.speed)).toBeLessThan(0.35);
+  });
+
   it('drifts on the handbrake at a steady angle and straightens when let go', () => {
     drive(car, { throttle: 1 }, 2.5);
     drive(car, { throttle: 1, steer: 0.7, handbrake: true }, 0.7);

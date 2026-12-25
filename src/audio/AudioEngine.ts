@@ -10,14 +10,16 @@ import { Shots } from './Shots';
 import { BAKE_RATE, noiseLoop } from './synth';
 
 const RIVAL_VOICES = 3;
-/** Silent for this long, the audio thread goes to sleep. Long enough for every fade to end. */
-const SLEEP_AFTER_S = 0.7;
+/** Muted or in the menu for this long, every fade has ended and one-off sounds can be cut. */
+const FADED_AFTER_S = 0.7;
+/** Waking up takes a moment. Only silence longer than this is worth telling the player about. */
+const BLOCKED_AFTER_S = 0.5;
 /** Hits closer together than this are one crash. */
 const HIT_GAP_S = 0.07;
 /** A start beep may come this late, because waking the audio thread takes a moment. */
 const LATE_CUE_S = 0.4;
-/** Only these count as the player touching the page. Browsers refuse to start sound from anything else. */
-const GESTURES = ['mousedown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
+/** Every way to touch the page. On a phone the start of a touch is not yet a permission, but its end is. */
+const GESTURES = ['pointerdown', 'mousedown', 'touchstart', 'touchend', 'pointerup', 'click', 'keydown'] as const;
 
 /** How the world should sound this frame. */
 export interface Hearing {
@@ -54,11 +56,14 @@ interface Graph {
 export class AudioEngine implements CarSounds {
   private graph: Graph | null = null;
   private broken = false;
+  /** Has run at least once. */
+  private opened = false;
   private volume = 1;
   private muted = false;
   private menu = true;
   /** Seconds since there was last something to hear. */
   private quietFor = 0;
+  private blockedFor = 0;
   private sinceHit = 1;
   private late: { cue: Cue; age: number } | null = null;
   private readonly contact: Contact = { slide: 0, verge: 0, scrape: 0 };
@@ -69,6 +74,7 @@ export class AudioEngine implements CarSounds {
     const { signal } = this.abort;
     for (const type of GESTURES) window.addEventListener(type, this.onGesture, { signal, capture: true, passive: true });
     document.addEventListener('visibilitychange', this.sync, { signal });
+    window.addEventListener('pageshow', this.sync, { signal }); // back from Safari's page cache
   }
 
   get state(): AudioContextState | 'locked' {
@@ -78,8 +84,12 @@ export class AudioEngine implements CarSounds {
   setVolume(volume: number, muted: boolean): void {
     this.volume = volume;
     this.muted = muted;
-    this.graph?.master.to(masterGain(volume, muted));
-    if (!this.silent) this.wake();
+    this.level();
+  }
+
+  /** A race is on and should be heard, but the browser is holding the sound back until the next tap. */
+  get blocked(): boolean {
+    return this.blockedFor > BLOCKED_AFTER_S;
   }
 
   /** Once per frame, in every phase. */
@@ -87,16 +97,15 @@ export class AudioEngine implements CarSounds {
     const { graph } = this;
     this.menu = h.menu;
     this.sinceHit += dt;
+    this.blockedFor = h.world > 0 && !this.silent && !this.broken && this.state !== 'running' ? this.blockedFor + dt : 0;
     if (!graph) return;
-    if (this.silent) {
-      const before = this.quietFor;
-      this.quietFor += dt;
-      if (before <= SLEEP_AFTER_S && this.quietFor > SLEEP_AFTER_S) {
-        graph.bangs.stop();
-        graph.cueShots.stop();
-        this.sync();
-      }
-    } else this.wake();
+    this.level();
+    const before = this.quietFor;
+    this.quietFor = this.silent ? before + dt : 0;
+    if (before <= FADED_AFTER_S && this.quietFor > FADED_AFTER_S) {
+      graph.bangs.stop();
+      graph.cueShots.stop();
+    }
     if (this.late && (this.late.age += dt) > LATE_CUE_S) this.late = null;
     if (graph.ctx.state !== 'running') return; // its clock stands still, so targets would only pile up
     graph.world.to(h.world);
@@ -171,34 +180,44 @@ export class AudioEngine implements CarSounds {
     return this.muted || this.volume === 0 || this.menu;
   }
 
-  private readonly onGesture = (): void => {
-    // Escape and some synthetic events are no permission, and asking anyway puts a warning in the console.
-    if (!(navigator.userActivation?.isActive ?? true)) return;
+  /** Runs inside the event itself: a phone allows sound only there. Costs nothing once it is running. */
+  private readonly onGesture = (e: Event): void => {
+    if (this.graph?.ctx.state === 'running') return;
+    // Asking before the page was ever touched is refused, with a warning in the console. The end of a touch
+    // always gets to ask, whatever the browser says about its own state.
+    const { userActivation: touched } = navigator;
+    if (touched && !touched.isActive && !touched.hasBeenActive && !(e.isTrusted && (e.type === 'touchend' || e.type === 'click'))) return;
     if (!this.graph && !this.broken) {
       try {
+        claimPlayback(); // before the context, which starts in whatever session is set
         this.graph = this.build();
       } catch (error) {
         this.broken = true; // no sound device, or the browser has run out of contexts: race on without
         console.warn('No sound:', error);
       }
     }
+    if (this.graph && !this.opened) nudge(this.graph.ctx);
     this.sync();
   };
 
-  private wake(): void {
-    const asleep = this.quietFor > SLEEP_AFTER_S;
-    this.quietFor = 0;
-    if (asleep) this.sync();
+  /** Menus and mute turn the sound down instead of stopping it: a phone may refuse to start it again without a tap. */
+  private level(): void {
+    this.graph?.master.to(masterGain(this.volume, this.muted || this.menu));
   }
 
-  /** Brings the audio thread in line with what is wanted. Also runs whenever its state changes, since changes take a moment. */
+  /**
+   * Keeps the audio thread running for as long as the page can be seen. Also runs whenever its state changes:
+   * iOS has a state of its own, "interrupted", for phone calls and Siri, so only "running" counts as running.
+   */
   private readonly sync = (): void => {
     const { graph } = this;
     if (!graph) return;
     const { ctx } = graph;
-    const wanted = !document.hidden && this.quietFor <= SLEEP_AFTER_S;
-    if (wanted && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {}); // refused: the next tap tries again
-    else if (!wanted && ctx.state === 'running') void ctx.suspend().catch(() => {});
+    if (ctx.state === 'closed') return;
+    if (ctx.state === 'running') this.opened = true;
+    if (document.hidden) {
+      if (ctx.state === 'running') void ctx.suspend().catch(() => {});
+    } else if (ctx.state !== 'running') void ctx.resume().catch(() => {}); // refused: the next tap tries again
   };
 
   private playCue(cue: Cue): void {
@@ -207,7 +226,7 @@ export class AudioEngine implements CarSounds {
 
   private shoot(on: 'bangs' | 'cueShots', shot: Parameters<Shots['play']>[0], level: number, pitch = 1): void {
     const { graph } = this;
-    // While asleep they would wait and all go off together on waking.
+    // While the sound is held back they would wait and all go off together.
     if (graph?.ctx.state === 'running' && !this.silent) graph[on].play(shot, level, pitch);
   }
 
@@ -233,7 +252,7 @@ export class AudioEngine implements CarSounds {
     noise.start();
     return {
       ctx,
-      master: new Glide(master.gain, ctx, 0.03, masterGain(this.volume, this.muted)),
+      master: new Glide(master.gain, ctx, 0.03, masterGain(this.volume, this.muted || this.menu)),
       world: new Glide(world.gain, ctx, 0.08),
       cues: new Glide(cues.gain, ctx, 0.015),
       cabin: new Glide(cabin.gain, ctx, 0.06),
@@ -250,3 +269,25 @@ export class AudioEngine implements CarSounds {
     return { state: this.state, shots: g ? g.bangs.playing + g.cueShots.playing : 0, time: g?.ctx.currentTime ?? 0 };
   }
 }
+
+/**
+ * iPhones silence web sound with the ringer switch unless the page says it is a player, like a video. Safari 17
+ * and later only. While the game sounds, music from other apps stops.
+ */
+const claimPlayback = (): void => {
+  try {
+    const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+    if (audioSession) audioSession.type = 'playback';
+  } catch {
+    // Not allowed here. The game still sounds with the ringer on.
+  }
+};
+
+/** One silent sample. Older iPhones open up only when something is played inside the tap. */
+const nudge = (ctx: AudioContext): void => {
+  const source = ctx.createBufferSource();
+  source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+  source.connect(ctx.destination);
+  source.onended = () => source.disconnect();
+  source.start();
+};

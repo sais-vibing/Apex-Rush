@@ -42,13 +42,18 @@ export class Hud {
   private frames = 0;
   private fpsClock = 0;
   fps = 0;
+  private soundBlocked = false;
 
   constructor(private readonly root: HTMLElement, path: TrackPath, actions: HudActions) {
     root.innerHTML = template(path);
     for (const node of root.querySelectorAll<HTMLElement | SVGElement>('[data-id]')) this.el[node.dataset.id!] = node;
+    // The tap that lets the sound start must not mute it as well, and by the time of the click it is already running.
+    let starting = false;
+    this.el['btn-mute']!.addEventListener('pointerdown', () => (starting = this.soundBlocked));
     for (const id of ['pause', 'camera', 'mute', 'invite'] as const) {
       this.el[`btn-${id}`]!.addEventListener('click', (e) => {
         (e.currentTarget as HTMLElement).blur(); // or Space would press it again while driving
+        if (id === 'mute' && starting) return;
         actions[id]();
       });
     }
@@ -67,6 +72,13 @@ export class Hud {
 
   setMuted(on: boolean): void {
     this.attr('btn-mute', 'aria-pressed', String(on));
+  }
+
+  /** The browser waits for a tap before it lets the race be heard. */
+  setSoundBlocked(on: boolean): void {
+    this.soundBlocked = on;
+    this.attr('btn-mute', 'data-blocked', String(on));
+    this.attr('btn-mute', 'aria-label', on ? 'Tap to turn the sound on' : 'Mute sound');
   }
 
   /** Opponent on the map, by slot 0..6. Pass null to hide the slot. */

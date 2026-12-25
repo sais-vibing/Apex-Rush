@@ -2,7 +2,7 @@ import { Euler } from 'three';
 import { CAR, TRACK } from '@/core/config';
 import { approach, clamp, damp } from '@/core/math';
 import type { TrackPath } from '@/world/TrackPath';
-import { driftIntensity, HANDLING } from './handling';
+import { driftIntensity, HANDLING, Pedals } from './handling';
 import { VehicleState, type ITraffic, type IVehicleController, type VehicleInput } from './types';
 
 const GRIP = 15; // lateral m/s^2 before the tyres let go
@@ -20,6 +20,7 @@ export class MockVehicleController implements IVehicleController {
   readonly state = new VehicleState();
   readonly traffic: ITraffic = { move() {}, remove() {} };
   readonly lost = false;
+  private readonly pedals = new Pedals();
   private lateral = 0; // sideways velocity, +right
   private yawRate = 0;
   private pitch = 0;
@@ -38,6 +39,7 @@ export class MockVehicleController implements IVehicleController {
     s.rpm = CAR.idleRpm;
     this.lateral = this.yawRate = this.pitch = this.roll = this.shiftTimer = 0;
     this.pathIndex = -1;
+    this.pedals.reset();
   }
 
   dispose(): void {}
@@ -48,19 +50,21 @@ export class MockVehicleController implements IVehicleController {
     let v = s.speed;
 
     // --- Longitudinal -----------------------------------------------------
-    const reversing = input.brake > 0 && input.throttle === 0 && v < 0.5;
+    const { pedals } = this;
+    pedals.update(v, input.throttle, input.brake, dt);
+    const gas = pedals.reverse ? 0 : pedals.power;
     this.shiftTimer = Math.max(0, this.shiftTimer - dt);
-    s.nitroActive = input.nitro && s.nitro > 0.01 && input.throttle > 0 && v > 3;
+    s.nitroActive = input.nitro && s.nitro > 0.01 && gas > 0 && v > 3;
     s.nitro = clamp(s.nitro + (s.nitroActive ? -dt / 4 : input.nitro ? 0 : dt / 14), 0, 1);
 
     const drive = this.shiftTimer > 0 ? 0.25 : 1;
-    v += input.throttle * drive * Math.min(9.5, POWER / Math.max(v, 1)) * dt;
+    v += gas * drive * Math.min(9.5, POWER / Math.max(v, 1)) * dt;
     if (s.nitroActive) v += NITRO_ACCEL * Math.max(0, 1 - v / 112) * dt;
-    if (reversing) v = Math.max(v - 5 * input.brake * dt, -11);
-    else v = approach(v, 0, input.brake * BRAKE * dt);
+    if (pedals.reverse && v > -HANDLING.reverseSpeed) v = Math.max(v - 5 * pedals.power * dt, -HANDLING.reverseSpeed);
+    v = approach(v, 0, pedals.brake * BRAKE * dt);
     if (input.handbrake) v = approach(v, 0, 5 * dt);
     v -= DRAG * v * Math.abs(v) * dt;
-    v = approach(v, 0, (input.throttle > 0 ? 0.1 : 1.4) * dt); // rolling and engine braking
+    v = approach(v, 0, (gas > 0 ? 0.1 : 1.4) * dt); // rolling and engine braking
 
     // --- Steering ---------------------------------------------------------
     s.steer = damp(s.steer, input.steer, input.steer === 0 ? 9 : 5.5 * input.steerRate, dt);
@@ -97,8 +101,8 @@ export class MockVehicleController implements IVehicleController {
     s.slip = Math.abs(v) > 2 ? Math.atan2(this.lateral, Math.abs(v)) : 0;
     s.driftIntensity = driftIntensity(s.slip, v);
     s.isDrifting = s.driftIntensity > 0.1;
-    s.throttle = input.throttle;
-    s.brake = reversing ? 0 : input.brake;
+    s.throttle = pedals.power;
+    s.brake = pedals.brake;
     s.handbrake = input.handbrake;
     s.angularVelocity.set(0, this.yawRate, 0);
     this.updateGearbox(dt);
@@ -142,7 +146,7 @@ export class MockVehicleController implements IVehicleController {
     const s = this.state;
     const speed = Math.abs(s.speed);
     const tops = CAR.gearTopSpeed;
-    if (s.speed < -0.3) s.gear = -1;
+    if (this.pedals.reverse || s.speed < -0.3) s.gear = -1;
     else if (speed < 0.3 && s.throttle === 0) s.gear = 0;
     else {
       if (s.gear < 1) s.gear = 1;

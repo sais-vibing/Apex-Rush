@@ -104,3 +104,60 @@ export const gearAt = (speed: number, gear: number): number => {
 /** Engine speed that goes with a road speed in that gear, for other players' cars: only their speed is sent. */
 export const rpmAt = (speed: number, gear: number): number =>
   clamp((Math.abs(speed) / CAR.gearTopSpeed[Math.max(gear, 1) - 1]!) * CAR.redlineRpm, CAR.idleRpm, CAR.maxRpm);
+
+/** Less than this counts as a foot resting on the pedal. */
+const PEDAL_ON = 0.05;
+/** Slower than this counts as standing, m/s. */
+const STANDSTILL = 0.5;
+/** Rolling backwards, the gas brakes until the car is this slow, m/s. */
+const GAS_TAKES_OVER = 0.3;
+/** After braking to a stop the brake has to stay down this long before the car backs up, or every stop would end in reverse. */
+const REVERSE_HOLD_S = 0.15;
+
+/**
+ * Two pedals, three jobs: gas drives forward, brake stops and then backs up. Whichever way the car rolls,
+ * the pedal for the other way brakes first. Both controllers use this, and only `power` may reach an engine:
+ * a gearbox in reverse turns any gas into more speed backwards.
+ */
+export class Pedals {
+  /** Reverse gear is in. */
+  reverse = false;
+  /** 0..1, pushes in the direction of the gear. */
+  power = 0;
+  brake = 0;
+  private hold = 0;
+
+  /** `v` is the signed forward speed. */
+  update(v: number, throttle: number, brake: number, dt: number): void {
+    const gas = throttle > PEDAL_ON;
+    const stop = brake > PEDAL_ON;
+    this.power = 0;
+    this.brake = brake;
+    if (v > STANDSTILL) {
+      this.reverse = false;
+      this.power = throttle;
+      this.hold = stop ? REVERSE_HOLD_S : 0;
+    } else if (gas) {
+      this.hold = 0;
+      if (v < -GAS_TAKES_OVER) this.brake = Math.max(throttle, brake);
+      else {
+        this.reverse = false;
+        this.power = throttle;
+      }
+    } else if (!stop) {
+      this.hold = 0;
+      if (v >= -STANDSTILL) this.reverse = false;
+    } else if (this.hold > 0 && v >= -STANDSTILL) this.hold -= dt;
+    else {
+      this.hold = 0;
+      this.reverse = true;
+      this.power = brake;
+      this.brake = 0;
+    }
+  }
+
+  reset(): void {
+    this.reverse = false;
+    this.power = this.brake = this.hold = 0;
+  }
+}

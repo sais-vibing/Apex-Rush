@@ -421,6 +421,7 @@ export class Game {
   };
 
   private toggleMute(): void {
+    if (this.audio.blocked) return; // this key press has just let the sound start
     const muted = !this.settings.muted;
     this.menus.setMuted(muted);
     this.applySettings({ ...this.settings, muted });
@@ -508,6 +509,7 @@ export class Game {
     h.world = this.frozen ? 0 : phase === 'finished' ? 0.4 : 1;
     h.menu = phase === 'menu';
     this.audio.update(h, dt);
+    this.hud.setSoundBlocked(this.audio.blocked);
   }
 
   /** Positions, name tags, rivals on the map and the start lights. */
