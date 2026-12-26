@@ -6,3 +6,6 @@ export const formatTime = (t: number | null): string => {
 };
 
 export const gearLabel = (gear: number): string => (gear < 0 ? 'R' : gear === 0 ? 'N' : String(gear));
+
+/** Colour of the dot beside a delay. Up to 80 ms nobody notices. From 200 ms on, contact with other cars feels wrong. */
+export const pingLevel = (ms: number): 'good' | 'fair' | 'poor' => (ms < 80 ? 'good' : ms < 200 ? 'fair' : 'poor');

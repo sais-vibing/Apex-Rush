@@ -6,7 +6,7 @@ import { CarEffects } from '@/fx/CarEffects';
 import { Particles } from '@/fx/Particles';
 import { InputManager, type InputAction } from '@/input/InputManager';
 import { TouchControls } from '@/input/TouchControls';
-import { fetchLanIp, inviteUrl, isLoopback } from '@/net/invite';
+import { fetchLanIp, fetchPublicOrigin, inviteUrl, isLoopback, reachOf } from '@/net/invite';
 import { MAX_PLAYERS, SEND_EVERY_STEPS, type CarPacket, type Profile } from '@/net/protocol';
 import { RemoteCars } from '@/net/RemoteCars';
 import type { JoltModule } from '@/physics/loadJolt';
@@ -47,6 +47,7 @@ import { browserStore, saveProfile, saveSettings, type Settings } from './settin
 
 const NOMINAL_STEP_MS = 1000 / 60;
 const OWN_TAG = 0; // server ids start at 1
+const INVITE_CHECK_MS = 4000;
 
 export interface GameElements {
   canvas: HTMLCanvasElement;
@@ -119,6 +120,8 @@ export class Game {
   private pausedAt = 0;
   private time = 0;
   private inviteFor = '';
+  private invited = '';
+  private inviteTimer = 0;
   private lastPhase = '';
 
   constructor(el: GameElements, { quality, settings, profile, invitedTo, physics }: GameOptions) {
@@ -165,6 +168,10 @@ export class Game {
     this.input.onRelease = () => touch.release();
     this.session = new Session(this.path, this.remotes, {
       changed: () => this.refresh(),
+      pinged: () => {
+        this.menus.setPings(this.session.pings);
+        this.hud.setPing(this.session.pings.get(this.session.myId) ?? null);
+      },
       placed: (slot) => this.place(slot),
       notice: (text) => this.toasts.show(text),
       failed: (reason, code) => {
@@ -326,17 +333,26 @@ export class Game {
     this.inviteFor = code;
     this.hud.setRoom(code || null, null);
     setRoomParam(code || null);
-    if (code) void this.buildInvite(code);
+    window.clearInterval(this.inviteTimer);
+    this.invited = '';
+    if (!code) return this.hud.setPing(null);
+    void this.buildInvite(code);
+    // On this computer or the Wi-Fi, a public address may still come or change. A public page has its address already.
+    if (reachOf(window.location.origin) !== 'internet') this.inviteTimer = window.setInterval(() => {
+      if (!isDriving(this.session.phase) && !document.hidden) void this.buildInvite(code);
+    }, INVITE_CHECK_MS);
   }
 
   private async buildInvite(code: string): Promise<void> {
     const local = isLoopback(window.location.hostname);
-    const [ip, { default: QRCode }] = await Promise.all([local ? fetchLanIp() : null, import('qrcode')]);
-    const url = inviteUrl(window.location, ip, code);
+    const [ip, publicUrl, { default: QRCode }] = await Promise.all([local ? fetchLanIp() : null, fetchPublicOrigin(), import('qrcode')]);
+    const url = inviteUrl(window.location, ip, code, publicUrl);
+    if (this.inviteFor !== code || this.invited === url) return; // left meanwhile, or nothing new
+    this.invited = url;
     const svg = (margin: number): Promise<string> => QRCode.toString(url, { type: 'svg', margin, errorCorrectionLevel: 'M' });
     const [qr, mini] = await Promise.all([svg(3), svg(1)]);
-    if (this.inviteFor !== code) return; // left meanwhile
-    this.menus.setInvite({ url, qr, shareable: !local || ip !== null });
+    if (this.invited !== url) return; // out of date meanwhile
+    this.menus.setInvite({ url, qr, reach: reachOf(url) });
     this.hud.setRoom(code, mini);
   }
 

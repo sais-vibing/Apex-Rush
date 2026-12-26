@@ -11,6 +11,9 @@ export interface RoomEvents {
 
 const CONNECT_TIMEOUT_MS = 8000;
 
+/** Encrypted whenever the page is. Browsers block anything else, and so do some phone networks. */
+export const socketUrl = ({ protocol, host }: { protocol: string; host: string }): string => `${protocol === 'https:' ? 'wss' : 'ws'}://${host}/ws`;
+
 /** One connection to one room. Make a new one for every room. */
 export class RoomClient {
   private readonly socket: WebSocket;
@@ -19,8 +22,7 @@ export class RoomClient {
   private done = false;
 
   constructor(entry: { code: string | null; profile: Profile }, private readonly events: RoomEvents) {
-    const { protocol, host } = window.location;
-    this.socket = new WebSocket(`${protocol === 'https:' ? 'wss' : 'ws'}://${host}/ws`);
+    this.socket = new WebSocket(socketUrl(window.location));
     this.timeout = window.setTimeout(() => this.fail('unreachable'), CONNECT_TIMEOUT_MS);
     this.socket.onopen = () => {
       const { code, profile } = entry;

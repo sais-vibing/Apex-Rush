@@ -63,7 +63,9 @@ export type ServerMessage =
   | { type: 'room'; room: RoomView }
   /** A duration, not a clock time: phone clocks can be seconds apart. `grid` lists player ids from pole back. */
   | { type: 'countdown'; race: number; ms: number; laps: number; grid: number[] }
-  | { type: 'results'; race: number; over: boolean; rows: ResultRow[] };
+  | { type: 'results'; race: number; over: boolean; rows: ResultRow[] }
+  /** Delay to the server and back, ms, as `[player id, ms]`. Every 3 s, apart from `room`, so nothing else is redrawn. */
+  | { type: 'pings'; pings: [number, number][] };
 
 // --- Car state: a bare number array, sent 20 times a second per car. ----------------------------
 

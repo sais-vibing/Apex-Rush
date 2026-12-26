@@ -12,6 +12,8 @@ export type FailReason = JoinError | 'unreachable' | 'lost';
 export interface SessionEvents {
   /** Phase, room or results changed. */
   changed(): void;
+  /** New delays in `pings`. Separate from `changed`, which redraws the lobby and the cars. */
+  pinged(): void;
   /** Put the local car on the grid, with fresh laps. */
   placed(slot: GridSlot): void;
   notice(text: string): void;
@@ -25,6 +27,8 @@ export class Session {
   room: RoomView | null = null;
   results: { rows: readonly ResultRow[]; over: boolean } = { rows: [], over: false };
   myId = 0;
+  /** Delay to the server and back for everyone in the room, ms by player id. */
+  pings: ReadonlyMap<number, number> = new Map();
   /** null = solo practice, which has no last lap. */
   laps: number | null = null;
   connecting = false;
@@ -77,6 +81,7 @@ export class Session {
     this.client = null;
     this.connecting = false;
     this.room = null;
+    this.pings = new Map();
     this.results = { rows: [], over: false };
     this.remotes.clear();
     if (this.phase !== 'menu') {
@@ -138,6 +143,9 @@ export class Session {
   private onMessage(m: Exclude<ServerMessage, { type: 'error' }>): void {
     const arrived = performance.now(); // before building cars, which would delay GO on slow devices
     switch (m.type) {
+      case 'pings':
+        this.pings = new Map(m.pings);
+        return this.events.pinged();
       case 'welcome':
         this.connecting = false;
         this.myId = m.id;

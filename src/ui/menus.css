@@ -18,6 +18,12 @@
 .screen h2 { font: italic 700 40px/1 'Barlow Condensed', sans-serif; }
 .results h2 { margin-bottom: 16px; }
 .screen h1.code { font-size: clamp(42px, 5vw, 58px); display: flex; gap: 14px; align-items: baseline; }
+/* Beside the room code. On a narrow screen it goes below. */
+.lobby-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 22px; }
+.screen .lobby-head h1 { margin-bottom: 0; }
+.reach { padding: 2px 12px; border-radius: 99px; font-size: 16px; font-weight: 600; letter-spacing: 0.03em; white-space: nowrap; color: #ffc24d; background: rgb(255 194 77 / 0.14); }
+.reach[data-reach='internet'] { color: #7fdc8f; background: rgb(127 220 143 / 0.14); }
+.reach:empty { display: none; }
 .code span { color: var(--dim); font-weight: 600; font-size: 0.6em; }
 .code strong { letter-spacing: 0.05em; user-select: text; -webkit-user-select: text; }
 
@@ -100,6 +106,7 @@
 .players .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .players small { color: var(--dim); font-size: 16px; font-weight: 500; margin-left: 8px; }
 .badge { padding: 1px 8px; background: var(--ink); color: #101417; font-size: 16px; font-weight: 600; }
+.players .ping { color: var(--dim); font-size: 17px; }
 .status { color: var(--dim); white-space: nowrap; }
 .status[data-ready] { color: #7fdc8f; }
 .dot { flex: none; display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: var(--paint); box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.55); }
@@ -131,6 +138,7 @@
 @media (max-height: 520px) and (min-width: 560px) {
   .screen { padding-block: 10px; }
   .screen h1, .screen h1.code { font-size: 32px; margin-bottom: 6px; }
+  .lobby-head { margin-bottom: 6px; }
   .screen h2 { font-size: 30px; }
   .panel-ui { padding: 12px 18px; }
   .menu .panel-ui { width: min(100%, 440px); }
@@ -146,6 +154,9 @@
   .lobby .qr { max-width: 128px; justify-self: center; }
   .lobby .invite-block { gap: 6px; }
   .lobby .invite-block .note { display: none; }
+  /* A tunnel address takes four lines and would push the button away. The button copies all of it. */
+  .lobby .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lobby .invite-block .stack { min-width: 0; }
   .lobby .invite-block .stack { gap: 6px; }
   .dialog.invite .panel-ui { width: min(100%, 560px); }
   .dialog.invite .invite-block { grid-template-columns: 200px 1fr; gap: 20px; }

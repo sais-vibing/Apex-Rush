@@ -110,7 +110,13 @@ html, body {
 .mini-qr { width: 50px; height: 50px; background: #fff; }
 .mini-qr svg { display: block; width: 100%; height: 100%; }
 #hud[data-room] .position, #hud[data-room] .invite { display: flex; }
-.fps { color: var(--dim); font-variant-numeric: tabular-nums; }
+.stats { display: flex; gap: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.stats[hidden] { display: none; }
+/* The number says it all, the dot only says it faster. */
+.ping { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ping:not(:empty)::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; vertical-align: 0.1em; background: #7fdc8f; }
+.ping[data-level='fair']::before { background: #ffc24d; }
+.ping[data-level='poor']::before { background: #ff6a5c; }
 
 .map .rival { stroke: #fff; stroke-width: 4; }
 

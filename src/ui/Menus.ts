@@ -1,7 +1,7 @@
 import './menus.css';
 import { DEADZONE_RANGE, FOV_RANGE, STEERING_RANGE, VOLUME_RANGE, type Settings } from '@/core/settings';
 import type { QualityName } from '@/core/config';
-import { copyText } from '@/net/invite';
+import { copyText, type Reach } from '@/net/invite';
 import {
   cleanName, cleanRoomCode, LAP_CHOICES, MAX_PLAYERS, NAME_MAX, PAINT_IDS, type PaintId, type Profile, type ResultRow, type RoomView,
 } from '@/net/protocol';
@@ -9,7 +9,7 @@ import type { FailReason } from '@/race/Session';
 import type { Phase } from '@/race/phase';
 import { PAINTS } from '@/vehicle/paints';
 import { button, h } from './dom';
-import { formatTime } from './format';
+import { formatTime, pingLevel } from './format';
 
 export interface MenuActions {
   profile(p: Profile): void;
@@ -38,9 +38,14 @@ export interface MenuState {
 export interface Invite {
   url: string;
   qr: string;
-  /** False when only this computer can open the link. */
-  shareable: boolean;
+  reach: Reach;
 }
+
+const REACH_NOTE: Record<Reach, string> = {
+  internet: 'Scan with a phone camera, or send the link. It works on any internet connection.',
+  wifi: 'Only phones on your Wi-Fi can open this. Start the game with "npm run online" to invite anyone.',
+  device: 'This link only works on this computer. Connect to Wi-Fi so friends can join.',
+};
 
 const FAILURES: Record<FailReason, string> = {
   'not-found': "That room doesn't exist or has closed. Check the code, or host a new one.",
@@ -119,7 +124,12 @@ export class Menus {
 
   setInvite(invite: Invite): void {
     this.lobby.invite.set(invite);
+    this.lobby.setReach(invite.reach);
     this.inviteCard.set(invite);
+  }
+
+  setPings(pings: ReadonlyMap<number, number>): void {
+    this.lobby.setPings(pings);
   }
 
   /** Muted with the key or the HUD button. The panel keeps its own copy, or the next slider would undo it. */
@@ -261,13 +271,16 @@ export class Menus {
         url = invite.url;
         qr.innerHTML = invite.qr; // generated from our own URL by the qrcode library
         link.textContent = invite.url;
-        note.textContent = invite.shareable ? 'Scan with a phone camera, or send the link.' : "This link only works on this computer. Connect to Wi-Fi so friends can join.";
+        note.textContent = REACH_NOTE[invite.reach];
       },
     };
   }
 
   private buildLobby() {
     const code = h('strong');
+    const reach = h('span', { class: 'reach', role: 'status' });
+    let pings: ReadonlyMap<number, number> = new Map();
+    const pingOf = new Map<number, HTMLElement>();
     const count = h('span', { class: 'value' });
     const list = h('ul', { class: 'players' });
     const invite = this.buildInviteBlock();
@@ -282,6 +295,19 @@ export class Menus {
     const readyButton = button('Ready', () => this.act.ready(!ready), 'primary');
     const start = button('Start race', () => this.act.start(), 'primary');
 
+    const setPings = (next: ReadonlyMap<number, number>): void => {
+      pings = next;
+      for (const [id, el] of pingOf) {
+        const ms = pings.get(id);
+        el.textContent = ms === undefined ? '' : `${ms} ms`;
+        el.dataset.level = ms === undefined ? '' : pingLevel(ms);
+      }
+    };
+    const setReach = (to: Reach): void => {
+      reach.dataset.reach = to;
+      reach.textContent = to === 'internet' ? 'PUBLIC ONLINE' : 'LOCAL WI-FI ONLY';
+    };
+
     const update = (room: RoomView, myId: number): void => {
       const me = room.players.find((p) => p.id === myId);
       const host = room.hostId === myId;
@@ -290,12 +316,16 @@ export class Menus {
       ready = me?.ready ?? false;
       code.textContent = room.code;
       count.textContent = `${room.players.length} of ${MAX_PLAYERS}`;
+      pingOf.clear();
+      for (const p of room.players) pingOf.set(p.id, h('span', { class: 'ping', title: 'Delay to the server and back' }));
       list.replaceChildren(...room.players.map((p) =>
         h('li', {},
           h('i', { class: 'dot', style: `--paint:${PAINTS[p.paint].swatch}` }),
           h('span', { class: 'name' }, p.name, p.id === myId ? h('small', {}, 'you') : null),
+          pingOf.get(p.id)!,
           p.id === room.hostId ? h('span', { class: 'badge' }, 'Host') : null,
           h('span', { class: 'status', 'data-ready': p.ready || p.id === room.hostId }, p.racing ? 'On track' : p.id === room.hostId ? '' : p.ready ? 'Ready' : 'Not ready'))));
+      setPings(pings);
       lapInputs.forEach((input) => {
         input.checked = Number(input.value) === room.laps;
         input.disabled = !host || !open;
@@ -313,7 +343,7 @@ export class Menus {
 
     const el = h('main', { class: 'screen lobby' },
       h('div', { class: 'panel-ui' },
-        h('h1', { class: 'code' }, h('span', {}, 'Room'), code),
+        h('div', { class: 'lobby-head' }, h('h1', { class: 'code' }, h('span', {}, 'Room'), code), reach),
         h('div', { class: 'columns' },
           h('section', { class: 'stack' },
             h('div', { class: 'label' }, 'Players', count), list,
@@ -321,7 +351,7 @@ export class Menus {
           invite.el),
         status,
         h('div', { class: 'row actions' }, start, readyButton, button('Leave room', () => this.act.exitToMenu(), 'quiet'))));
-    return { el, invite, update };
+    return { el, invite, update, setPings, setReach };
   }
 
   private buildPause() {

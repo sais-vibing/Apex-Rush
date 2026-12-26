@@ -2,12 +2,14 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { pickQuality, TRACK } from '@/core/config';
 import { DEFAULT_SETTINGS, loadProfile, loadSettings, saveProfile, saveSettings } from '@/core/settings';
-import { inviteUrl, roomFromSearch } from '@/net/invite';
+import { inviteUrl, publicOriginFrom, reachOf, roomFromSearch } from '@/net/invite';
 import { MAX_PLAYERS, type CarPacket } from '@/net/protocol';
-import { CarSample, RENDER_DELAY_MS, SnapshotBuffer } from '@/net/SnapshotBuffer';
+import { socketUrl } from '@/net/RoomClient';
+import { CarSample, MAX_DELAY_MS, RENDER_DELAY_MS, SnapshotBuffer } from '@/net/SnapshotBuffer';
 import { countdownLabel } from '@/race/countdown';
 import { canEnter } from '@/race/phase';
 import { positionOf } from '@/race/ranking';
+import { pingLevel } from '@/ui/format';
 import { gridSlot } from '@/world/grid';
 import { LapTimer } from '@/world/LapTimer';
 import { drive, path, spawn } from './helpers';
@@ -70,9 +72,111 @@ describe('SnapshotBuffer', () => {
     b.push(at(0, 0), 0);
     b.push(at(50, 2.5), 50);
     b.push(at(50, 99), 55);
-    b.push(at(100, 5), 9000);
-    b.sample(9100, out);
-    expect(out.position.z).toBeCloseTo(5);
+    for (let i = 0; i < 80; i++) b.push(at(100 + i * 50, 5 + i * 2.5), 9000 + i * 50);
+    b.sample(12_950, out);
+    expect(out.position.z).toBeCloseTo(5 + 79 * 2.5 - RENDER_DELAY_MS * 0.05);
+    b.push(at(0, 1000), 13_000); // its clock went back to zero
+    b.sample(13_100, out);
+    expect(out.position.z).toBe(1000);
+  });
+});
+
+describe('SnapshotBuffer on a real connection', () => {
+  const SPEED = 50;
+  /** Swings left and right, because a car on a straight line would look right even when it is only guessed. */
+  const side = (t: number): number => 6 * Math.sin(t / 450);
+  /** Seconds of driving through a connection. `lateBy` gives each packet's delay. TCP keeps the order, so one late packet holds up the rest. */
+  const race = (seconds: number, lateBy: (i: number) => number, from = 1) => {
+    const b = new SnapshotBuffer();
+    const out = new CarSample();
+    let due = 0;
+    const inbox = Array.from({ length: seconds * 20 }, (_, i) => {
+      due = Math.max(due, i * 50 + lateBy(i));
+      return { p: at(i * 50, (i * 50 * SPEED) / 1000, { x: side(i * 50) }), due };
+    });
+    const r = { backwards: 0, uneven: 0, offLine: 0, late: 0, guessed: 0, delays: [] as number[] };
+    let next = 0;
+    let last = -1;
+    for (let now = 0; now < seconds * 1000 - 300; now += 1000 / 60) {
+      while (inbox[next] && inbox[next]!.due <= now) b.push(inbox[next++]!.p, now);
+      if (now < from * 1000) continue;
+      b.sample(now + 12, new CarSample()); // the physics asks for another moment in between
+      b.sample(now, out);
+      const { x, z } = out.position;
+      if (last >= 0) {
+        r.backwards = Math.max(r.backwards, last - z);
+        r.uneven = Math.max(r.uneven, Math.abs(z - last - SPEED / 60));
+      }
+      r.offLine = Math.max(r.offLine, Math.abs(x - side((z / SPEED) * 1000)));
+      r.late = Math.max(r.late, now - (z / SPEED) * 1000);
+      if (z > inbox[next - 1]!.p.z) r.guessed++; // drawn past the newest packet
+      r.delays.push(b.delay);
+      last = z;
+    }
+    return r;
+  };
+  /** The same "random" numbers every time. */
+  const noise = (seed: number) => (i: number): number => {
+    const v = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+
+  it('stays at 100 ms on Wi-Fi, and on a distant but steady line', () => {
+    for (const base of [2, 150]) {
+      const r = race(20, (i) => base + noise(1)(i) * 15);
+      expect(Math.max(...r.delays)).toBe(RENDER_DELAY_MS);
+      expect(r.uneven).toBeLessThan(0.15);
+    }
+  });
+
+  it('widens for 100 ms latency with 40 ms jitter either way, and stays smooth', () => {
+    const r = race(40, (i) => 100 + (noise(2)(i) * 2 - 1) * 40, 5);
+    expect([...r.delays].sort((a, c) => a - c)[r.delays.length >> 1]).toBeGreaterThan(108);
+    expect(Math.max(...r.delays)).toBeLessThan(150);
+    expect(r.guessed / r.delays.length).toBeLessThan(0.003); // a fixed 100 ms guesses in 1 frame of 100
+    expect(r.backwards).toBe(0);
+    expect(r.uneven).toBeLessThan(0.15); // of 0.83 m a frame
+    expect(r.offLine).toBeLessThan(0.25);
+    expect(r.late).toBeLessThan(100 + 40 + MAX_DELAY_MS);
+  });
+
+  it('rides out the short stalls of a phone network', () => {
+    // One packet in 20 is 150 ms late and holds up the ones behind it. A fixed 100 ms guesses in 7 frames of 100.
+    const r = race(60, (i) => 60 + (noise(4)(i) < 0.05 ? 150 : noise(5)(i) * 20), 10);
+    expect(r.guessed / r.delays.length).toBeLessThan(0.035);
+    expect(Math.max(...r.delays)).toBeGreaterThan(150);
+    expect(Math.max(...r.delays)).toBeLessThanOrEqual(MAX_DELAY_MS);
+    expect(r.backwards).toBe(0);
+    expect(r.uneven).toBeLessThan(0.2);
+  });
+
+  it('narrows again gently once the line has calmed down', () => {
+    const r = race(50, (i) => 60 + (i > 200 && i < 400 ? noise(3)(i) * 110 : noise(3)(i) * 10));
+    const second = (s: number): number => r.delays[Math.round((s - 1) * 60)]!;
+    expect(second(9)).toBe(RENDER_DELAY_MS);
+    expect(second(19)).toBeGreaterThan(112);
+    expect(second(22)).toBeGreaterThan(106); // not at once: the next bad patch is likely near
+    expect(second(45)).toBe(RENDER_DELAY_MS);
+    expect(r.backwards).toBe(0);
+    expect(r.uneven).toBeLessThan(0.45);
+  });
+
+  it('gets over long stalls without ever driving backwards', () => {
+    expect(race(20, (i) => (i === 200 ? 700 : 60)).backwards).toBe(0);
+    // Seen on a real tunnel: everything 0.7 s late for a second, then all at once.
+    const r = race(20, (i) => (i >= 200 && i < 222 ? 700 : 60));
+    expect(r.backwards).toBe(0);
+    expect(r.delays.at(-1)).toBeLessThan(MAX_DELAY_MS);
+  });
+
+  it('follows a line that becomes slower for good', () => {
+    const b = new SnapshotBuffer();
+    const out = new CarSample();
+    for (let i = 0; i < 400; i++) b.push(at(i * 50, i * 2.5), i * 50 + (i < 100 ? 40 : 240));
+    b.sample(399 * 50 + 240, out);
+    const behind = 399 * 50 - out.position.z / 0.05;
+    expect(behind).toBeGreaterThan(60); // on real packets, not on guesses
+    expect(behind).toBeLessThan(MAX_DELAY_MS);
   });
 });
 
@@ -137,6 +241,30 @@ describe('invites', () => {
   });
   it('keeps public addresses', () => {
     expect(inviteUrl(page('https://fast-car.trycloudflare.com/?q=low'), '192.168.1.39', 'ABC23')).toBe('https://fast-car.trycloudflare.com/?room=ABC23');
+  });
+  it('puts the public address first, even for a host on localhost or the Wi-Fi', () => {
+    const tunnel = 'https://fast-car.trycloudflare.com';
+    for (const from of ['http://localhost:3000/', 'http://192.168.1.39:3000/', 'https://fast-car.trycloudflare.com/']) {
+      expect(inviteUrl(page(from), '192.168.1.39', 'ABC23', tunnel)).toBe(`${tunnel}/?room=ABC23`);
+    }
+    expect(inviteUrl(page('http://localhost:3000/'), '192.168.1.39', 'ABC23', null)).toBe('http://192.168.1.39:3000/?room=ABC23');
+  });
+  it('accepts only an internet address from the server', () => {
+    expect(publicOriginFrom({ url: 'https://fast-car.trycloudflare.com/x?y' })).toBe('https://fast-car.trycloudflare.com');
+    for (const url of [null, undefined, 5, '', 'nonsense', 'http://race.example.com', 'https://localhost', 'https://192.168.1.39', 'javascript:alert(1)']) expect(publicOriginFrom({ url })).toBeNull();
+    expect(publicOriginFrom(null)).toBeNull();
+  });
+  it('knows who can open a link, for the badge', () => {
+    for (const url of ['https://fast-car.trycloudflare.com/?room=ABC23', 'https://apex-rush.onrender.com', 'https://192.com']) expect(reachOf(url)).toBe('internet');
+    for (const url of ['http://192.168.1.39:3000/?room=ABC23', 'https://192.168.1.39', 'http://race.example.com', 'https://gaming-pc.local', 'https://gaming-pc']) expect(reachOf(url)).toBe('wifi');
+    for (const url of ['http://localhost:3000/?room=ABC23', 'http://127.0.0.1:3000', 'http://[::1]:3000']) expect(reachOf(url)).toBe('device');
+  });
+  it('encrypts the race connection whenever the page is encrypted', () => {
+    expect(socketUrl(page('https://fast-car.trycloudflare.com/?room=ABC23'))).toBe('wss://fast-car.trycloudflare.com/ws');
+    expect(socketUrl(page('http://localhost:3000/'))).toBe('ws://localhost:3000/ws');
+  });
+  it('rates a delay', () => {
+    expect([1, 79, 80, 199, 200, 900].map(pingLevel)).toEqual(['good', 'good', 'fair', 'fair', 'poor', 'poor']);
   });
   it('reads the room from the link', () => {
     expect(roomFromSearch('?q=low&room=abc23')).toBe('ABC23');

@@ -9,7 +9,7 @@ import { MAX_PLAYERS } from '@/net/protocol';
 import type { VehicleState } from '@/vehicle/types';
 import type { LapTimer } from '@/world/LapTimer';
 import type { TrackPath } from '@/world/TrackPath';
-import { formatTime, gearLabel } from './format';
+import { formatTime, gearLabel, pingLevel } from './format';
 
 const SWEEP = 135;
 
@@ -60,7 +60,7 @@ export class Hud {
   }
 
   setShowFps(on: boolean): void {
-    this.el.fps!.toggleAttribute('hidden', !on);
+    this.el.stats!.toggleAttribute('hidden', !on);
   }
 
   /** Room shown on the invite badge; null hides the badge and the position. */
@@ -68,6 +68,12 @@ export class Hud {
     this.root.toggleAttribute('data-room', code !== null);
     this.text('code', code ?? '');
     if (qr !== null) this.el.qr!.innerHTML = qr;
+  }
+
+  /** Own delay to the server, next to the frame rate. Null while alone. */
+  setPing(ms: number | null): void {
+    this.text('ping', ms === null ? '' : `${ms} ms`);
+    this.attr('ping', 'data-level', ms === null ? '' : pingLevel(ms));
   }
 
   setMuted(on: boolean): void {
@@ -204,7 +210,7 @@ const template = (path: TrackPath): string => {
       <button type="button" class="invite" data-id="btn-invite" tabindex="-1">
         <span class="mini-qr" data-id="qr"></span><span>Room <b data-id="code"></b><small>Invite friends</small></span>
       </button>
-      <output class="fps" data-id="fps"></output>
+      <div class="stats" data-id="stats"><span class="ping" data-id="ping"></span><output data-id="fps"></output></div>
     </section>
     <p class="lights" data-id="lights" role="status"></p>`;
 };

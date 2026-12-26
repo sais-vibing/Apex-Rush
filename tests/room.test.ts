@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { COUNTDOWN_MS, FINISH_GRACE_MS, packCar, type ServerMessage } from '@/net/protocol';
 import { pickLanAddress } from '../server/lan';
 import { SILENT_MS } from '../server/Room';
-import { RoomHub, type Peer } from '../server/RoomHub';
+import { CONNECTS_PER_MINUTE, Gate, MAX_PER_ADDRESS } from '../server/Gate';
+import { MAX_ROOMS, RoomHub, ROOMS_PER_ADDRESS, type Peer } from '../server/RoomHub';
 
 class Client implements Peer {
   readonly messages: ServerMessage[] = [];
@@ -11,7 +12,7 @@ class Client implements Peer {
   /** False for a locked phone: the connection stays, but no car packets come. */
   awake = true;
   closed = false;
-  constructor(readonly hub: RoomHub) {
+  constructor(readonly hub: RoomHub, readonly address?: string) {
     everyone.push(this);
   }
   close(): void {
@@ -223,6 +224,89 @@ describe('race', () => {
     clock += 1000;
     for (let i = 0; i < 500; i++) a.say(car);
     expect(b.cars.length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('on the open internet', () => {
+  const create = { type: 'create', profile: { name: 'A', paint: 'crimson' } };
+
+  it('opens 50 rooms at most, and only some of them for one address', () => {
+    const opened = (address: string, n: number): number =>
+      Array.from({ length: n }, () => new Client(hub, address).say(create)).filter((c) => c.last('welcome')).length;
+    expect(opened('203.0.113.1', 30)).toBe(ROOMS_PER_ADDRESS);
+    for (let i = 2; i < 12; i++) opened(`203.0.113.${i}`, 10);
+    expect(hub.roomCount).toBe(MAX_ROOMS);
+    const refused = new Client(hub, '198.51.100.1').say(create);
+    expect(refused.last('error').reason).toBe('busy');
+    expect(join(everyone[0]!.room.code).last('welcome')).toBeDefined(); // friends still get in
+  });
+
+  it('closes a connection that floods for seconds, but forgives a burst after a stall', () => {
+    const a = host();
+    const flood = (seconds: number): void => {
+      for (let s = 0; s < seconds; s++, clock += 1000) for (let i = 0; i < 200; i++) hub.receive(a, 'x', clock);
+    };
+    flood(3);
+    expect(a.closed).toBe(false);
+    clock += 1000;
+    flood(4);
+    expect(a.closed).toBe(false);
+    flood(1);
+    expect(a.closed).toBe(true);
+  });
+
+  it('tells everyone in the room all delays, without the rest of the room', () => {
+    const a = host();
+    const b = join(a.room.code);
+    hub.tick(clock);
+    expect(a.last('pings')).toBeUndefined(); // nothing measured yet
+    hub.measured(a, 0.3);
+    hub.measured(b, 100);
+    const rooms = a.messages.filter((m) => m.type === 'room').length;
+    clock += 3000;
+    hub.tick(clock);
+    const [ia, ib] = [a.last('welcome').id, b.last('welcome').id];
+    expect(a.last('pings').pings).toEqual([[ia, 1], [ib, 100]]);
+    expect(b.last('pings')).toEqual(a.last('pings'));
+    for (const ms of [900, 110, 120]) hub.measured(b, ms);
+    for (const lie of [NaN, -5, Infinity]) hub.measured(b, lie);
+    hub.tick(clock + 1000); // not yet
+    expect(a.last('pings').pings[1]![1]).toBe(100);
+    hub.tick(clock + 3000);
+    expect(a.last('pings').pings[1]![1]).toBe(110); // one bad moment doesn't show
+    expect(a.messages.filter((m) => m.type === 'room')).toHaveLength(rooms);
+  });
+
+  it('answering pings does not keep a locked phone in the race', () => {
+    const a = host();
+    const b = join(a.room.code);
+    a.say({ type: 'start' });
+    b.awake = false;
+    for (let s = 0; s <= SILENT_MS / 1000; s++) {
+      hub.measured(b, 50);
+      wait(1000);
+    }
+    expect([a.closed, b.closed]).toEqual([false, true]);
+  });
+
+  it('lets a full room behind one address in, but no crowd of connections', () => {
+    const gate = new Gate(100);
+    const tries = (address: string, n: number, now = 0): number => Array.from({ length: n }, () => gate.enter(address, now)).filter(Boolean).length;
+    expect(tries('college', 8)).toBe(8);
+    expect(tries('college', 100)).toBe(MAX_PER_ADDRESS - 8);
+    expect(tries('other', 8)).toBe(8);
+    for (let i = 0; i < 8; i++) gate.leave('college');
+    expect(tries('college', 1)).toBe(0); // more than CONNECTS_PER_MINUTE already
+    expect(tries('college', 50, 60_000)).toBe(8);
+    expect(tries('a', 40) + tries('b', 40)).toBe(52); // 100 for everyone
+    expect(CONNECTS_PER_MINUTE).toBeGreaterThanOrEqual(8 * 5);
+  });
+
+  it('forgets quiet addresses', () => {
+    const gate = new Gate(1000);
+    for (let i = 0; i < 500; i++) if (gate.enter(`scan${i}`, 0) && i > 0) gate.leave(`scan${i}`);
+    gate.sweep(60_000);
+    expect(gate.size).toBe(1); // the one still connected
   });
 });
 

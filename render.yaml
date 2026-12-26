@@ -1,0 +1,11 @@
+# Render Blueprint: the game online around the clock, without a PC running.
+# Render: New, Blueprint, connect this repository. Guide: docs/play-with-friends.md
+services:
+  - type: web
+    name: apex-rush
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    region: singapore # closest to India. Can't be changed later, only by making a new service
+    plan: free
+    numInstances: 1 # rooms live in memory, so friends on another instance wouldn't find them
+    healthCheckPath: /api/health

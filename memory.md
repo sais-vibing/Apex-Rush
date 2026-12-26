@@ -1,7 +1,19 @@
 # Active State
 
-**Phase 5.1: two bugs from the user's playtest on PC and a real phone, fixed and committed, not pushed.** Updated 2026-12-25. Next: the user checks the sound on the phone again.
-**Git:** own repository in this folder, branch `main`, remote https://github.com/sais-vibing/Apex-Rush (public). Phase 5 is 7d2e9f6, pushed. Phase 5.1 is the commit after it. Keep the noreply author address set for this repository, so no private email is published. The home folder above is a separate, empty repository: always run git from inside this folder.
+**Phase 5.2: friends can join from any internet connection. Committed and pushed.** Updated 2026-12-26. Next: the user plays with friends through `npm run online`, then deploys on Render.
+**Git:** own repository in this folder, branch `main`, remote https://github.com/sais-vibing/Apex-Rush (public). Phase 5 is 7d2e9f6, pushed. Phase 5.1 is 0a802a3, pushed. Phase 5.2 is the commit after it. Keep the noreply author address set for this repository, so no private email is published. The home folder above is a separate, empty repository: always run git from inside this folder.
+
+## Phase 5.2
+
+- **`npm run online`:** tested for real, four tunnels. Address after 10 to 20 s, https health check 200, a killed tunnel comes back with a new address, Ctrl+C leaves nothing running. cloudflared was downloaded into `node_modules/cloudflared/bin` (it isn't on the PATH here).
+- **Two Edge windows, host on localhost and guest through the tunnel:** the QR code decodes to the https link, badge green, guest on `wss://`, names and pings right on both sides, start 33 and 101 ms apart, 60 FPS, no console messages. Ran on port 3001, because the user's own server held 3000.
+- **Real line measured** (this PC was probably on a phone hotspot): 50 to 140 ms round trip, packets up to 640 ms apart, one stall of 1.5 s. Replayed through both versions: the old buffer jumped back up to 3.1 m, the new one never moves backwards, and its worst frame moves the car 3.4 steps instead of 12 to 17. **A stall longer than the buffer still freezes the other car for a moment:** frames more than half a step off went only from 78 to 66 of 775 and from 65 to 60 of 778, nearly all in that one stall.
+- **Simulated 100 ms with 40 ms jitter:** the delay settles near 115 ms and no frame is guessed (1 in 100 before). With short stalls 2 in 100 instead of 7.
+- **Kept on purpose:** `maxPayload` 2 KB (asked: 8 KB, stricter is fine) and a ping every 3 s (asked: 25 s, but dead players would then stay for a minute).
+- Tests: `npm test` 226/226 (17 files), typecheck and build clean. `render.yaml` is valid against Render's own schema.
+- **Dockerfile:** its steps were run by hand on Node 22.18 on Windows (clean `npm ci`, build, then the server from only the copied files): works. The lockfile also installs the Linux packages (`npm ci --os=linux --libc=glibc`). `docker build` itself was NOT run. Docker Desktop did not start from here: it can not remove the old file `%LOCALAPPDATA%\Docker\run\dockerInference`, and offers only "Reset to factory defaults", which was not done.
+- Phone layouts (four sizes, emulated): no overlaps. Sideways the link is cut to one line, the button copies all of it.
+- NOT tested: Render itself, a guest on another network or a real phone, more than two players over the internet, FPS on high after this change.
 
 ## Phase 5.1
 
@@ -45,7 +57,7 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 
 ## Known issues
 
-- Remote cars are drawn 100 ms in the past, so at 50 m/s each player sees the other about 5 m behind the real place. In side-by-side contact the two screens can disagree on who hit whom.
+- Remote cars are drawn 100 to 200 ms in the past, plus the trip over the network, so at 50 m/s each player sees the other 5 to 15 m behind the real place. In side-by-side contact the two screens can disagree on who hit whom.
 - Remote cars can't be pushed on your screen. They move when their owner's game feels your car.
 - Extreme head-on (50 against 50 m/s): the cars overlap up to 2.5 m for a moment before they separate.
 - Never steering and leaning on the rails gives laps of 79 to 105 s, against 57 to 67 s for the autopilot. Tune with `railScrub`.
@@ -69,7 +81,11 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 - `npm run dev` listens on the whole network. Windows Firewall may ask about Node the first time: allow private networks or phones can't join.
 - Editing `server/` or `src/net/` during `npm run dev` restarts the room server and closes open rooms.
 - In `vite.config.ts` keep the object form for the `/api` proxy. The string form rewrites the Host header, which made `/api/lan-info` reveal the LAN address through tunnels.
-- Ports: 5173 (strict) and 5174 for dev, 3000 for `npm run start`.
+- Ports: 5173 (strict) and 5174 for dev, 3000 for `npm run start` and `npm run online` (the next free one if it is busy).
+- A build replaces `dist` under a running server. After changes in `server/` restart it as well.
+- Never look up a new tunnel address with the system's DNS before it works: routers remember the failure for minutes. `reachable` asks 1.1.1.1.
+- cloudflared's errors mention `https://api.trycloudflare.com`, which is not the game's address.
+- On Windows, killing the launcher from Git Bash skips its Ctrl+C handling. Use a real terminal or `taskkill /T`.
 - The Claude preview pane caps WebGL at 30 FPS. Never judge performance there.
 - The project sits in OneDrive: pause syncing if npm or Vite reports EPERM.
 - Phase 4 rendering rules (layers, cascades, warm-up, untextured shadow casters, NaN and MSAA) are in `claude.md`, "Rendering rules". Read them before adding a material or a pass.
@@ -82,28 +98,32 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 
 ## Next 3 steps
 
-1. The user tests 5.1 on the phone: sound in countdown and race, ringer switch on and off, after a locked screen. Then push (the user decides).
-2. Speed on low and touch on real phones.
-3. First deployment with the Dockerfile, one instance, health check `/api/health`.
+1. The user plays with a friend on mobile data through `npm run online`. Check the badge, the ping and the phone's sound (5.1).
+2. Render: New, Blueprint, `sais-vibing/Apex-Rush` (`render.yaml` is on GitHub).
+3. Speed on low and touch on real phones.
 
 ## Files (lines)
 
 | File | Lines |
 |---|---|
-| `package.json` | 37 |
+| `package.json` | 39 |
 | `vite.config.ts` | 40 |
 | `tsconfig.json` | 21 |
 | `index.html` | 26 |
 | `Dockerfile` | 22 |
+| `render.yaml` | 11 |
+| `scripts/online.ts` | 133 |
+| `scripts/tunnel.ts` | 92 |
 | `.dockerignore` | 9 |
-| `docs/play-with-friends.md` | 74 |
+| `docs/play-with-friends.md` | 84 |
 | `docs/blender-export.md` | 64 |
+| `server/Gate.ts` | 53 |
 | `server/Room.ts` | 200 |
-| `server/RoomHub.ts` | 127 |
-| `server/app.ts` | 153 |
-| `server/index.ts` | 27 |
+| `server/RoomHub.ts` | 179 |
+| `server/app.ts` | 189 |
+| `server/index.ts` | 31 |
 | `server/lan.ts` | 20 |
-| `server/origin.ts` | 32 |
+| `server/origin.ts` | 70 |
 | `server/tsconfig.json` | 9 |
 | `src/audio/AudioEngine.ts` | 293 |
 | `src/audio/CarVoice.ts` | 133 |
@@ -115,7 +135,7 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `src/audio/synth.ts` | 119 |
 | `src/build.d.ts` | 2 |
 | `src/camera/CameraDirector.ts` | 185 |
-| `src/core/Game.ts` | 561 |
+| `src/core/Game.ts` | 577 |
 | `src/core/Loop.ts` | 58 |
 | `src/core/async.ts` | 6 |
 | `src/core/config.ts` | 111 |
@@ -130,16 +150,16 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `src/input/pointers.ts` | 50 |
 | `src/main.ts` | 81 |
 | `src/net/RemoteCars.ts` | 151 |
-| `src/net/RoomClient.ts` | 69 |
-| `src/net/SnapshotBuffer.ts` | 102 |
-| `src/net/invite.ts` | 51 |
-| `src/net/protocol.ts` | 161 |
+| `src/net/RoomClient.ts` | 71 |
+| `src/net/SnapshotBuffer.ts` | 148 |
+| `src/net/invite.ts` | 86 |
+| `src/net/protocol.ts` | 163 |
 | `src/physics/PhysicsWorld.ts` | 127 |
 | `src/physics/Traffic.ts` | 123 |
 | `src/physics/carHull.ts` | 33 |
 | `src/physics/colliders.ts` | 76 |
 | `src/physics/loadJolt.ts` | 21 |
-| `src/race/Session.ts` | 186 |
+| `src/race/Session.ts` | 194 |
 | `src/race/countdown.ts` | 6 |
 | `src/race/phase.ts` | 15 |
 | `src/race/ranking.ts` | 20 |
@@ -151,14 +171,14 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `src/render/offscreen.ts` | 25 |
 | `src/render/shaders.ts` | 202 |
 | `src/render/shadowVariants.ts` | 30 |
-| `src/ui/Hud.ts` | 210 |
-| `src/ui/Menus.ts` | 412 |
+| `src/ui/Hud.ts` | 216 |
+| `src/ui/Menus.ts` | 442 |
 | `src/ui/Nametags.ts` | 131 |
 | `src/ui/Toasts.ts` | 13 |
 | `src/ui/dom.ts` | 17 |
-| `src/ui/format.ts` | 8 |
-| `src/ui/hud.css` | 186 |
-| `src/ui/menus.css` | 154 |
+| `src/ui/format.ts` | 11 |
+| `src/ui/hud.css` | 192 |
+| `src/ui/menus.css` | 165 |
 | `src/ui/stacking.ts` | 34 |
 | `src/vehicle/CarModel.ts` | 210 |
 | `src/vehicle/Cockpit.ts` | 350 |
@@ -196,13 +216,14 @@ Full lap on high at 2160x1350, seven cars around the player all the way, everyon
 | `tests/helpers.ts` | 44 |
 | `tests/jolt.test.ts` | 344 |
 | `tests/lap.test.ts` | 35 |
-| `tests/multiplayer.test.ts` | 196 |
+| `tests/multiplayer.test.ts` | 324 |
 | `tests/protocol.test.ts` | 47 |
-| `tests/room.test.ts` | 236 |
-| `tests/server.test.ts` | 194 |
+| `tests/room.test.ts` | 320 |
+| `tests/server.test.ts` | 282 |
 | `tests/touch.test.ts` | 106 |
+| `tests/tunnel.test.ts` | 17 |
 | `tests/vehicle.test.ts` | 171 |
 | `tests/views.test.ts` | 188 |
 | `tests/world.test.ts` | 93 |
 
-Totals: src 9734, server 568, tests 2614.
+Totals: src 9899, server 751, scripts 225, tests 2931.

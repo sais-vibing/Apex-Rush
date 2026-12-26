@@ -7,9 +7,11 @@ import { extname, join, normalize, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { MAX_PLAYERS } from '../src/net/protocol.ts';
+import { Gate } from './Gate.ts';
 import { pickLanAddress } from './lan.ts';
-import { isLocalVisitor, secureUrl } from './origin.ts';
-import { RoomHub, type Peer } from './RoomHub.ts';
+import { isLocalVisitor, secureUrl, visitorAddress } from './origin.ts';
+import { MAX_ROOMS, RoomHub, type Peer } from './RoomHub.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
@@ -29,9 +31,18 @@ const packFile = (path: string, etag: string): Promise<Buffer> => {
   body.catch(() => packed.delete(path)); // try again next time
   return body;
 };
-/** A connection that misses two pings in a row is gone: noticed 10 to 15 s after the phone lost its Wi-Fi. */
-const HEARTBEAT_MS = 5000;
-const MISSED_PINGS = 2;
+/**
+ * One ping does three jobs. It measures the delay shown in the lobby, it keeps proxies from closing a quiet
+ * connection (they wait 60 to 100 s), and after four misses in a row the connection is gone: noticed 12 to 15 s
+ * after a phone lost its signal.
+ */
+export const HEARTBEAT_MS = 3000;
+const MISSED_PINGS = 4;
+/** The longest real message is about 200 bytes. A bigger one ends the connection. */
+const MAX_MESSAGE_BYTES = 2048;
+/** The game joins a room at once. A connection that hasn't by now is a scanner, and would only take up a place. */
+const JOIN_WITHIN_MS = 10_000;
+const SWEEP_MS = 60_000;
 const TICK_MS = 50;
 const CONGESTED_BYTES = 64 * 1024;
 
@@ -54,12 +65,17 @@ export interface AppOptions {
   forceHttps?: boolean;
   /** Time between pings. Tests shorten it. */
   heartbeatMs?: number;
+  /** Tests shorten it. */
+  joinWithinMs?: number;
+  /** Where the internet reaches this server, as `https://host`. Asked every time, because a tunnel comes later and can change. */
+  publicUrl?: () => string | null;
 }
 
-/** Rooms on `/ws`, `/api/health`, LAN address on `/api/lan-info`, and the built game when `dist` is given. */
+/** Rooms on `/ws`, `/api/health`, addresses for invites on `/api/lan-info` and `/api/public-origin`, and the built game when `dist` is given. */
 export const createApp = (options: AppOptions = {}): Server => {
   const hub = new RoomHub(() => randomInt(2 ** 32) / 2 ** 32);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+  const gate = new Gate(MAX_ROOMS * MAX_PLAYERS + 50);
   /** Pings sent since the connection was last heard from. */
   const unanswered = new WeakMap<WebSocket, number>();
 
@@ -72,52 +88,72 @@ export const createApp = (options: AppOptions = {}): Server => {
 
   server.on('upgrade', (req, socket, head) => {
     if (pathOf(req) !== '/ws') return void socket.destroy();
+    const address = visitorAddress(req.headers, req.socket.remoteAddress);
+    if (!gate.enter(address, performance.now())) {
+      socket.on('error', () => socket.destroy());
+      return void socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
+    }
+    socket.once('close', () => gate.leave(address)); // also when the handshake fails
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   });
 
-  wss.on('connection', (ws: WebSocket) => {
+  const ping = (ws: WebSocket): void => {
+    unanswered.set(ws, (unanswered.get(ws) ?? 0) + 1);
+    ws.ping(String(performance.now())); // comes back with the answer
+  };
+
+  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
     const peer: Peer = {
+      address: visitorAddress(req.headers, req.socket.remoteAddress),
       send: (text) => {
         if (ws.readyState === ws.OPEN) ws.send(text);
       },
       congested: () => ws.bufferedAmount > CONGESTED_BYTES,
       close: () => ws.terminate(),
     };
-    ws.on('pong', () => unanswered.delete(ws));
+    const late = setTimeout(() => {
+      if (!hub.seated(peer)) ws.terminate();
+    }, options.joinWithinMs ?? JOIN_WITHIN_MS);
+    ws.on('pong', (sent) => {
+      unanswered.delete(ws);
+      hub.measured(peer, performance.now() - Number(sent.toString()));
+    });
     ws.on('message', (data, isBinary) => {
       unanswered.delete(ws);
       if (!isBinary) hub.receive(peer, data.toString(), performance.now());
     });
     ws.on('error', () => ws.terminate()); // oversized or malformed frame; 'close' does the cleanup
-    ws.on('close', () => hub.disconnect(peer, performance.now()));
+    ws.on('close', () => {
+      clearTimeout(late);
+      hub.disconnect(peer, performance.now());
+    });
+    ping(ws);
   });
 
   const ticker = setInterval(() => hub.tick(performance.now()), TICK_MS);
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
-      const missed = unanswered.get(ws) ?? 0;
-      if (missed >= MISSED_PINGS) {
-        ws.terminate();
-        continue;
-      }
-      unanswered.set(ws, missed + 1);
-      ws.ping();
+      if ((unanswered.get(ws) ?? 0) >= MISSED_PINGS) ws.terminate();
+      else ping(ws);
     }
   }, options.heartbeatMs ?? HEARTBEAT_MS);
+  const sweeper = setInterval(() => gate.sweep(performance.now()), SWEEP_MS);
   server.on('close', () => {
     clearInterval(ticker);
     clearInterval(heartbeat);
+    clearInterval(sweeper);
     for (const ws of wss.clients) ws.terminate();
   });
   return server;
 };
 
-const respond = async (req: IncomingMessage, res: ServerResponse, { dist, forceHttps = true }: AppOptions, hub: RoomHub): Promise<void> => {
+const respond = async (req: IncomingMessage, res: ServerResponse, { dist, forceHttps = true, publicUrl }: AppOptions, hub: RoomHub): Promise<void> => {
   const pathname = pathOf(req);
   if (pathname === null) return void res.writeHead(400).end();
   const json = (body: unknown): void => void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
   if (pathname === '/api/health') return json({ ok: true, rooms: hub.roomCount, players: hub.playerCount });
   if (pathname === '/api/lan-info') return json({ ip: isLocalVisitor(req.headers, req.socket.remoteAddress) ? lanAddress() : null });
+  if (pathname === '/api/public-origin') return json({ url: publicUrl?.() ?? null });
   if (!dist || (req.method !== 'GET' && req.method !== 'HEAD')) return void res.writeHead(404).end();
 
   let path: string;

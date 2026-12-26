@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p server",
     "test": "vitest run",
     "build": "npm run typecheck && vite build",
-    "start": "node server/index.ts --serve"
+    "start": "node server/index.ts --serve",
+    "online": "node scripts/online.ts"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.2.0",
@@ -29,6 +30,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/three": "~0.187.0",
     "@types/ws": "^8.18.2",
+    "cloudflared": "^0.9.0",
     "concurrently": "^10.1.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",

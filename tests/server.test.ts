@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { ServerMessage } from '@/net/protocol';
-import { createApp } from '../server/app';
-import { isLocalVisitor, secureUrl } from '../server/origin';
+import { createApp, HEARTBEAT_MS } from '../server/app';
+import { MAX_PER_ADDRESS } from '../server/Gate';
+import { isLocalVisitor, publicOrigin, secureUrl, visitorAddress } from '../server/origin';
 
 const app = createApp();
 let port = 0;
@@ -119,6 +120,93 @@ it('drops a connection that stops answering pings, and keeps one that answers', 
     quick.close(() => done());
     quick.closeAllConnections();
   });
+});
+
+/** A server of its own, closed at the end. */
+const withApp = async (options: Parameters<typeof createApp>[0], use: (port: number) => Promise<void>): Promise<void> => {
+  const own = createApp(options);
+  await new Promise<void>((done) => own.listen(0, '127.0.0.1', done));
+  try {
+    await use((own.address() as AddressInfo).port);
+  } finally {
+    await new Promise<void>((done) => {
+      own.close(() => done());
+      own.closeAllConnections();
+    });
+  }
+};
+
+it('pings a quiet connection often enough for any proxy, and shows the measured delay', async () => {
+  expect(HEARTBEAT_MS).toBeLessThanOrEqual(25_000);
+  const a = await open();
+  a.say({ type: 'create', profile: { name: 'Ann', paint: 'crimson' } });
+  const { id } = await a.next('welcome');
+  const { pings } = await a.next('pings');
+  expect(pings).toEqual([[id, expect.any(Number)]]);
+  expect(pings[0][1]).toBeLessThan(500);
+  a.ws.close();
+  await withApp({ heartbeatMs: 20 }, async (at) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${at}/ws`);
+    let seen = 0;
+    await new Promise<void>((done) => ws.on('ping', () => ++seen === 5 && done()));
+    ws.terminate();
+  });
+});
+
+it('drops whoever connects without joining a room', async () => {
+  await withApp({ joinWithinMs: 60 }, async (at) => {
+    const player = new WebSocket(`ws://127.0.0.1:${at}/ws`);
+    player.on('open', () => player.send(JSON.stringify({ type: 'create', profile: { name: 'Ann', paint: 'crimson' } })));
+    const scanner = new WebSocket(`ws://127.0.0.1:${at}/ws`);
+    await new Promise((done) => scanner.on('close', done));
+    await new Promise((done) => setTimeout(done, 60));
+    expect(player.readyState).toBe(WebSocket.OPEN);
+    player.terminate();
+  });
+});
+
+it('limits connections per visitor, not per tunnel', async () => {
+  await withApp({}, async (at) => {
+    const all: WebSocket[] = []; // an open one would keep the server from closing
+    const connect = (ip: string): Promise<WebSocket | number> => new Promise((done) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${at}/ws`, { headers: { 'cf-connecting-ip': ip } });
+      all.push(ws);
+      ws.on('open', () => done(ws)).on('error', () => {}).on('unexpected-response', (_, res) => done(res.statusCode!));
+    });
+    const crowd = await Promise.all(Array.from({ length: MAX_PER_ADDRESS + 5 }, () => connect('203.0.113.7')));
+    expect(crowd.filter((c) => c === 429)).toHaveLength(5);
+    const friend = await connect('203.0.113.8');
+    expect(friend).toBeInstanceOf(WebSocket);
+    (crowd.find((c) => typeof c !== 'number') as WebSocket).terminate();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(await connect('203.0.113.7')).toBeInstanceOf(WebSocket); // a place is free again
+    all.forEach((ws) => ws.on('error', () => {}).terminate());
+  });
+});
+
+it('finds out who is behind a proxy, and believes nobody else', () => {
+  expect(visitorAddress({ 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '198.51.100.1' }, '127.0.0.1')).toBe('203.0.113.7');
+  expect(visitorAddress({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' }, '::ffff:10.1.2.3')).toBe('203.0.113.7');
+  expect(visitorAddress({ 'cf-connecting-ip': '203.0.113.7' }, '198.51.100.9')).toBe('198.51.100.9');
+  expect(visitorAddress({ 'cf-connecting-ip': 'x' }, '127.0.0.1')).toBe('127.0.0.1');
+  expect(visitorAddress({}, undefined)).toBe('');
+  const v6 = (ip: string): string => visitorAddress({ 'cf-connecting-ip': ip }, '127.0.0.1');
+  expect(v6('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2::/64');
+  expect(v6('2001:DB8:0001:2::9')).toBe('2001:db8:1:2::/64');
+  expect(v6('2001:db8::1')).toBe('2001:db8:0:0::/64');
+});
+
+it('tells the public address once there is one', async () => {
+  let url: string | null = null;
+  await withApp({ publicUrl: () => url }, async (at) => {
+    const asked = async (): Promise<unknown> => JSON.parse((await ask('/api/public-origin', {}, at)).body);
+    expect(await asked()).toEqual({ url: null });
+    url = 'https://fast-car.trycloudflare.com';
+    expect(await asked()).toEqual({ url });
+  });
+  expect(JSON.parse((await ask('/api/public-origin')).body)).toEqual({ url: null });
+  expect(publicOrigin(' https://race.example.com/path ')).toBe('https://race.example.com');
+  for (const bad of [undefined, '', 'race.example.com', 'http://race.example.com', 'https://localhost:3000', 'ftp://x']) expect(publicOrigin(bad)).toBeNull();
 });
 
 it('survives addresses that can not be parsed', async () => {

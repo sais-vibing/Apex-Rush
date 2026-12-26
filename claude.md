@@ -16,7 +16,8 @@ The user runs `/clear` about every 2 prompts. Continuity lives in these files, n
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Room server (127.0.0.1:5174) and Vite together. http://localhost:5173, and phones on the same Wi-Fi via this PC's address |
-| `npm run build` then `npm run start` | Production: game, `/ws` and `/api` on one port, http://localhost:3000 (`PORT` overrides, `FORCE_HTTPS=0` turns off the http to https redirect) |
+| `npm run build` then `npm run start` | Production: game, `/ws` and `/api` on one port, http://localhost:3000 (`PORT` overrides, `PUBLIC_URL=https://...` goes into invites, `FORCE_HTTPS=0` turns off the http to https redirect) |
+| `npm run online` | The same, plus a free Cloudflare tunnel: prints an https address anyone can join from. Builds when needed, takes the next free port when 3000 is busy |
 | `docker build -t apex-rush .` | Image with only `dist`, `server`, `protocol.ts` and `ws`. Guide: `docs/play-with-friends.md` |
 | `npm run typecheck` / `npm test` / `npm run build` | Run all three before calling anything done |
 
@@ -36,11 +37,15 @@ Two players on one PC: use two windows, not two tabs (a hidden tab stops sending
 ```
 server/                      Node runs these .ts files directly: erasable syntax only, relative imports end in .ts
   index.ts                   entry, ports, --serve
-  app.ts                     http + ws, static files, /api/lan-info, /api/health, caching, gzip, heartbeat
-  origin.ts                  who counts as local, http to https for public hosts
+  app.ts                     http + ws, static files, /api/lan-info, /api/public-origin, /api/health, caching, gzip, heartbeat
+  origin.ts                  who counts as local, who is behind a proxy, public address, http to https
+  Gate.ts                    connection limits per visitor and in total   (no sockets, time is passed in)
   RoomHub.ts                 connections <-> rooms, validation, rate limit   (no sockets, tested directly)
   Room.ts                    lobby, countdown, results, host migration       (no timers, time is passed in)
   lan.ts                     picks the Wi-Fi address
+scripts/                     run on this PC only, never in the Docker image. Same rules as server/
+  online.ts                  `npm run online`: build, server in this process, tunnel, retries, Ctrl+C
+  tunnel.ts                  find or download cloudflared, one tunnel, check that it is reachable
 src/
   main.ts                    boot, font preload, error message
   core/     Game.ts          composition root, system order
@@ -89,7 +94,7 @@ docs/brief.md                the user's full original spec, verbatim
 docs/reference/              1-chase (user's 5xjpgx794628.jpg), 2-cockpit (ab9a27-2-backup.jpg),
                              3-pack-racing (2xjpgx1d7fd5.jpg)
 docs/play-with-friends.md, docs/blender-export.md   user guides
-Dockerfile                   multi-stage, Node 22
+Dockerfile                   multi-stage, Node 22        render.yaml   Render Blueprint: Singapore, free, one instance
 docs/screenshots/            how the game looks now, one set per phase
 ```
 
@@ -156,9 +161,12 @@ interface ITraffic { move(id, pose, ghost, dt): void; remove(id): void }   // be
 
 - Rooms: `/?room=CODE`, 5 characters, 8 players, kept 30 s when empty so a reload can return. The longest-present player inherits the host role.
 - Lobby messages are JSON objects (`ClientMessage`, `ServerMessage`). Car state is a bare array of 13 numbers, 20 Hz: `t, x, y, z, qx, qy, qz, qw, speed, steer, flags(1 brake, 2 nitro, 4 ghost), lap, progress`. The server puts the player id in front and relays it to racing players only.
-- `t` is the sender's simulation clock. `SnapshotBuffer` estimates the offset and draws 100 ms behind: position lerp, quaternion slerp, 200 ms of coasting when packets are late, a jump instead of a slide after a reset. Wheel spin, wheel angle and suspension are derived on arrival.
-- **Stale players:** ping every 5 s, dropped after two missed (10 to 15 s). A locked phone still answers pings, so a racing player who sends no car state for 12 s is dropped too (`SILENT_MS`). Lobby and finished players are exempt.
-- Invite links copy the page's own origin, so a public host reached over http (`X-Forwarded-Proto`) is redirected to https first. The LAN address is told only to a browser on this very machine, never through a proxy.
+- `t` is the sender's simulation clock. `SnapshotBuffer` estimates the offset and draws 100 ms behind, up to 200 ms on a shaky line: position lerp, quaternion slerp, 200 ms of coasting when packets are late, a jump instead of a slide after a reset. Wheel spin, wheel angle and suspension are derived on arrival.
+- **Drawing delay:** it never jumps. `lagAt(time)` is a ramp that depends only on the time asked for, because physics and drawing ask for different times in one frame. Never change state in `sample()`. Lateness is measured against the sender's clock. After a stall of over 0.5 s the car goes on from where it is seen, at half speed: jumping back would be metres.
+- **Heartbeat:** one protocol ping every 3 s keeps proxies from closing the connection, measures the delay (middle of the last 5) and finds dead connections: dropped after four missed (12 to 15 s). The `pings` message goes out apart from `room` and must not call `changed()`, which rebuilds the lobby and the cars. A locked phone still answers pings, so a racing player who sends no car state for 12 s is dropped too (`SILENT_MS`). Lobby and finished players are exempt.
+- **Invites:** the server's public address comes first (`/api/public-origin`: the tunnel or `PUBLIC_URL`), also for a host on localhost or the Wi-Fi. The lobby asks again every 4 s, because a tunnel opens later and can change. The badge is worked out from the finished link (`reachOf`).
+- Without a public address invite links copy the page's own origin, so a public host reached over http (`X-Forwarded-Proto`) is redirected to https first. The LAN address is told only to a browser on this very machine, never through a proxy.
+- **Limits:** 2 KB a message, 60 messages a second per connection (5 s of flooding closes it), 50 rooms, 10 per address, 40 connections and 80 new ones a minute per address, 450 in total, and 10 s to join a room. Addresses come from `visitorAddress`: behind a tunnel everyone arrives from 127.0.0.1. Whole colleges share one address, so never go below a few full rooms.
 - One server instance only: rooms live in memory.
 - Anything thrown in the `upgrade` handler ends the process and every race. Parse request addresses with `pathOf`.
 - Countdown is sent as a duration (3.9 s), never as a clock time.
@@ -225,10 +233,11 @@ All complete.
 - **Phase 4, visuals:** the 12 techniques above, pooled particles, live mirrors, puddles, gantry, flags, spectators, name tags that stack instead of overlapping (hidden when pushed more than 7 rows up), three quality tiers that switch live.
 
 - **Phase 5, ship:** procedural sound with mute and volume, phone defaults and multi-touch by pointer id, toast and stand-in physics when the WASM fails, reload prompt when the graphics context is lost, stale players removed, optional GLB car, gzip, caching, health check, https links, Dockerfile, guides.
+- **Phase 5.2, internet play:** `npm run online`, invites with the public address, lobby badge, adaptive drawing delay, ping in lobby and HUD, connection limits, Render Blueprint.
 - **Phase 5.1, playtest fixes:** gas always ends reverse (`Pedals`), sound stays open on phones once a touch has allowed it, ringer switch overridden on iOS 17 and later.
 
 ## Backlog
 
 - Test on a real iPhone and Android phone, then tune `low`.
-- First public deployment.
+- First deployment on Render (needs the user's account).
 - Ideas: camber and elevation (starts in `surface.ts`), grip change in puddles, a finished Blender car.
